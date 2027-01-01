@@ -25,7 +25,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
         }),
         7 => blk: {
             const prompt: text = switch (vl_task) {
-                0 => "Text Recognition:",
+                0 => "Document Recognition: Read the entire image in natural reading order. Include every heading, paragraph, label, caption, footnote and annotation. Preserve tables as Markdown tables and mathematical or scientific expressions as LaTeX. Do not omit ordinary text when tables or formulas are present. Return only the complete recognized content.",
                 1 => "Table Recognition:",
                 2 => "Formula Recognition:",
                 else => return 0,
@@ -102,7 +102,7 @@ pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*
 
 test "PaddleOCR-VL encodes text, table and formula tasks separately" {
     var out: [512]u8 = undefined;
-    const prompts = [_]text{ "Text Recognition:", "Table Recognition:", "Formula Recognition:" };
+    const prompts = [_]text{ "Document Recognition:", "Table Recognition:", "Formula Recognition:" };
     for (prompts, 0..) |prompt, task| {
         const len = try payload_with_vl_task(7, 0, false, @intCast(task), "Test", &out);
         try std.testing.expect(std.mem.indexOf(u8, out[0..len], prompt) != null);
