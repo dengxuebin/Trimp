@@ -506,7 +506,7 @@ static void CALLBACK ocr_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time) {
     if ((recognizing != NULL) != (id == OCR_HINT) || (recognizing && !recognizing->notify)) return;
     KillTimer(hwnd, id);
     win_label_t text;
-    if (id == OCR_HINT) win_ocr_notice(win_label(text, WL_RECOGNIZING_TEXT), 0);
+    if (id == OCR_HINT) win_ocr_notice(win_label(text, WL_RECOGNIZING), 0);
     else release_worker(false);
 }
 
