@@ -94,6 +94,181 @@ pub export fn snip_ocr_payload_ex(engine: u8, lang: u8, accurate: bool, vl_task:
     return payload_with_vl_task(engine, lang, accurate, vl_task, png[0..size], out[0..capacity]) catch 0;
 }
 
+
+// Diagram JSON is converted into a self-contained SVG locally. Model-provided
+// coordinates are normalized to [0,1]; text is XML-escaped before insertion.
+fn diagram_field(value: std.json.Value, key: []const u8) ?std.json.Value {
+    return switch (value) {
+        .object => |object| object.get(key),
+        else => null,
+    };
+}
+
+fn diagram_string(value: ?std.json.Value, fallback: []const u8) []const u8 {
+    const item = value orelse return fallback;
+    return switch (item) {
+        .string => |s| s,
+        else => fallback,
+    };
+}
+
+fn diagram_number(value: ?std.json.Value) ?f64 {
+    const item = value orelse return null;
+    return switch (item) {
+        .integer => |n| @as(f64, @floatFromInt(n)),
+        .float => |n| n,
+        else => null,
+    };
+}
+
+fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptime format: []const u8, args: anytype) !void {
+    const rendered = try std.fmt.allocPrint(allocator, format, args);
+    defer allocator.free(rendered);
+    try out.appendSlice(allocator, rendered);
+}
+
+fn diagram_escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, source: []const u8) !void {
+    for (source) |ch| {
+        const escaped: []const u8 = switch (ch) {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\'' => "&apos;",
+            else => &.{ch},
+        };
+        try out.appendSlice(allocator, escaped);
+    }
+}
+
+const DiagramPoint = struct { x: i32, y: i32 };
+
+fn diagram_point(node: std.json.Value, index: usize, count: usize) DiagramPoint {
+    const columns: usize = @min(4, @max(1, count));
+    const rows: usize = @max(1, (count + columns - 1) / columns);
+    const fallback_x = (@as(f64, @floatFromInt(index % columns)) + 0.5) / @as(f64, @floatFromInt(columns));
+    const fallback_y = (@as(f64, @floatFromInt(index / columns)) + 0.5) / @as(f64, @floatFromInt(rows));
+    const nx = @max(0.0, @min(1.0, diagram_number(diagram_field(node, "x")) orelse fallback_x));
+    const ny = @max(0.0, @min(1.0, diagram_number(diagram_field(node, "y")) orelse fallback_y));
+    return .{
+        .x = 96 + @as(i32, @intFromFloat(nx * 1088.0)),
+        .y = 132 + @as(i32, @intFromFloat(ny * 620.0)),
+    };
+}
+
+fn diagram_find_node(nodes: []const std.json.Value, id: []const u8) ?usize {
+    for (nodes, 0..) |node, index| {
+        if (std.mem.eql(u8, diagram_string(diagram_field(node, "id"), ""), id)) return index;
+    }
+    return null;
+}
+
+fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
+    const root = try std.json.parseFromSliceLeaky(std.json.Value, allocator, source, .{});
+    const raw_nodes = diagram_field(root, "nodes") orelse return error.MissingNodes;
+    const nodes = switch (raw_nodes) {
+        .array => |array| array.items,
+        else => return error.InvalidNodes,
+    };
+    if (nodes.len == 0 or nodes.len > 300) return error.InvalidNodeCount;
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"800\" viewBox=\"0 0 1280 800\">" ++
+        "<defs><marker id=\"arrow\" markerWidth=\"10\" markerHeight=\"10\" refX=\"8\" refY=\"3\" orient=\"auto\" markerUnits=\"strokeWidth\"><path d=\"M0,0 L0,6 L9,3 z\" fill=\"#52647a\"/></marker></defs>" ++
+        "<rect width=\"1280\" height=\"800\" fill=\"#ffffff\"/>"
+    );
+    const title = diagram_string(diagram_field(root, "title"), "Diagram");
+    try out.appendSlice(allocator, "<text x=\"640\" y=\"54\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"25\" font-weight=\"600\" fill=\"#172033\">");
+    try diagram_escape(&out, allocator, title);
+    try out.appendSlice(allocator, "</text>");
+
+    if (diagram_field(root, "edges")) |raw_edges| {
+        if (raw_edges == .array) {
+            for (raw_edges.array.items) |edge| {
+                const from = diagram_string(diagram_field(edge, "from"), "");
+                const to = diagram_string(diagram_field(edge, "to"), "");
+                const a = diagram_find_node(nodes, from) orelse continue;
+                const b = diagram_find_node(nodes, to) orelse continue;
+                const pa = diagram_point(nodes[a], a, nodes.len);
+                const pb = diagram_point(nodes[b], b, nodes.len);
+                const direction = diagram_string(diagram_field(edge, "direction"), "forward");
+                if (std.ascii.eqlIgnoreCase(direction, "both") or std.ascii.eqlIgnoreCase(direction, "bidirectional")) {
+                    try diagram_append(&out, allocator,
+                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\" marker-start=\"url(#arrow)\" marker-end=\"url(#arrow)\"/>",
+                        .{ pa.x, pa.y, pb.x, pb.y });
+                } else if (std.ascii.eqlIgnoreCase(direction, "backward") or std.ascii.eqlIgnoreCase(direction, "reverse")) {
+                    try diagram_append(&out, allocator,
+                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\" marker-start=\"url(#arrow)\"/>",
+                        .{ pa.x, pa.y, pb.x, pb.y });
+                } else {
+                    try diagram_append(&out, allocator,
+                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\" marker-end=\"url(#arrow)\"/>",
+                        .{ pa.x, pa.y, pb.x, pb.y });
+                }
+                const edge_label = diagram_string(diagram_field(edge, "label"), "");
+                if (edge_label.len != 0) {
+                    try diagram_append(&out, allocator,
+                        "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"13\" fill=\"#46566b\">",
+                        .{ (pa.x + pb.x) / 2, (pa.y + pb.y) / 2 - 8 });
+                    try diagram_escape(&out, allocator, edge_label);
+                    try out.appendSlice(allocator, "</text>");
+                }
+            }
+        }
+    }
+
+    for (nodes, 0..) |node, index| {
+        const point = diagram_point(node, index, nodes.len);
+        const label = diagram_string(diagram_field(node, "label"), diagram_string(diagram_field(node, "id"), "Node"));
+        const kind = diagram_string(diagram_field(node, "kind"), "process");
+        if (std.ascii.eqlIgnoreCase(kind, "decision")) {
+            try diagram_append(&out, allocator,
+                "<polygon points=\"{d},{d} {d},{d} {d},{d} {d},{d}\" fill=\"#fff7ed\" stroke=\"#c66a22\" stroke-width=\"2\"/>",
+                .{ point.x, point.y - 42, point.x + 102, point.y, point.x, point.y + 42, point.x - 102, point.y });
+        } else {
+            try diagram_append(&out, allocator,
+                "<rect x=\"{d}\" y=\"{d}\" width=\"184\" height=\"76\" rx=\"12\" fill=\"#edf4ff\" stroke=\"#416b9a\" stroke-width=\"2\"/>",
+                .{ point.x - 92, point.y - 38 });
+        }
+        try diagram_append(&out, allocator,
+            "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"15\" fill=\"#172033\"><title>",
+            .{ point.x, point.y + 5 });
+        try diagram_escape(&out, allocator, label);
+        try out.appendSlice(allocator, "</title>");
+        try diagram_escape(&out, allocator, label);
+        try out.appendSlice(allocator, "</text>");
+    }
+    try out.appendSlice(allocator, "<text x=\"1240\" y=\"780\" text-anchor=\"end\" font-family=\"Arial, sans-serif\" font-size=\"11\" fill=\"#8290a2\">Generated by Trimp · verify uncertain relationships</text></svg>");
+    return out.toOwnedSlice(allocator);
+}
+
+pub export fn snip_ocr_diagram_svg(src: [*]const u8, size: usize, out: [*]u8, capacity: usize) callconv(.c) usize {
+    if (size == 0 or size > 4 * 1024 * 1024) return 0;
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const svg = render_diagram_svg(arena.allocator(), src[0..size]) catch return 0;
+    if (svg.len == 0 or svg.len > capacity) return 0;
+    @memcpy(out[0..svg.len], svg);
+    return svg.len;
+}
+
+test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
+    const source =
+        "{\\"title\\":\\"Flow & safety\\",\\"nodes\\":[" ++
+        "{\\"id\\":\\"a\\",\\"label\\":\\"Input <raw>\\",\\"x\\":0.2,\\"y\\":0.4}," ++
+        "{\\"id\\":\\"b\\",\\"label\\":\\"Decision\\",\\"kind\\":\\"decision\\",\\"x\\":0.8,\\"y\\":0.6}]," ++
+        "\\"edges\\":[{\\"from\\":\\"a\\",\\"to\\":\\"b\\",\\"label\\":\\"check\\",\\"direction\\":\\"forward\\"}]}";
+    var out: [16384]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.startsWith(u8, out[0..len], "<svg"));
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Flow &amp; safety") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Input &lt;raw&gt;") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "marker-end") != null);
+}
+
 pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*]u8, capacity: usize) callconv(.c) usize {
     if (size == 0 or size > 4 * 1024 * 1024) return 0;
     var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
