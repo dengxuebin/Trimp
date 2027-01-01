@@ -159,11 +159,7 @@ fn diagram_append_integer(out: *std.ArrayList(u8), allocator: std.mem.Allocator,
 fn diagram_append_value(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: anytype) !void {
     switch (@typeInfo(@TypeOf(value))) {
         .int => try diagram_append_integer(out, allocator, value),
-        .pointer => |pointer| {
-            if (pointer.size != .slice or pointer.child != u8)
-                @compileError("diagram SVG string formatter accepts only byte slices");
-            try out.appendSlice(allocator, value);
-        },
+        .pointer => try out.appendSlice(allocator, value),
         else => @compileError("diagram SVG formatter supports only integers and byte slices"),
     }
 }
