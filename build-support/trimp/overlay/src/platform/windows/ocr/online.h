@@ -45,6 +45,45 @@ static bool ocr_authorize(WCHAR *out, size_t capacity, bool space) {
     return ok;
 }
 
+static void trimp_vl_save_http_error(HINTERNET request, DWORD status, win_ocr_job_t *job) {
+    if (!request || !job) return;
+    BYTE response[16384];
+    DWORD total = 0, received = 0;
+    while (total < sizeof(response)) {
+        received = 0;
+        if (!WinHttpReadData(request, response + total, (DWORD)sizeof(response) - total, &received)) {
+            if (!total) job->vl_winhttp_error = GetLastError();
+            break;
+        }
+        if (!received) break;
+        total += received;
+    }
+    job->vl_response_bytes = total;
+
+    WCHAR directory[MAX_PATH], path[MAX_PATH];
+    DWORD chars = GetTempPathW(ARRAYSIZE(directory), directory);
+    if (!chars || chars >= ARRAYSIZE(directory)) return;
+    int path_chars = _snwprintf(path, ARRAYSIZE(path) - 1,
+                                L"%sTrimp-PaddleOCR-VL-error.txt", directory);
+    if (path_chars < 0 || (size_t)path_chars >= ARRAYSIZE(path) - 1) return;
+    path[path_chars] = 0;
+
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    char header[64];
+    int header_bytes = snprintf(header, sizeof(header), "HTTP %lu\\r\\n", (unsigned long)status);
+    DWORD written = 0;
+    bool saved = header_bytes > 0 && (size_t)header_bytes < sizeof(header) &&
+                 WriteFile(file, header, (DWORD)header_bytes, &written, NULL) &&
+                 written == (DWORD)header_bytes;
+    if (saved && total) {
+        saved = WriteFile(file, response, total, &written, NULL) && written == total;
+    }
+    CloseHandle(file);
+    job->vl_error_saved = saved;
+}
+
 static HRESULT online_recognize(win_ocr_job_t *job) {
     unsigned model = job->options.engine;
     bool umi = model == SNIP_OCR_UMI, space = model == SNIP_OCR_SPACE;
@@ -150,6 +189,8 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     }
     SecureZeroMemory(headers, sizeof(headers));
     free(body);
+    if (!ok && local_vl && req && status >= 400)
+        trimp_vl_save_http_error(req, status, job);
     HRESULT hr = E_FAIL;
     if (ok) {
         const DWORD limit = 4u << 20;
