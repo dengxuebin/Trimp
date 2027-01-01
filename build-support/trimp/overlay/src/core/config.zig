@@ -172,6 +172,8 @@ pub const Config = struct {
     trimp_llama_server: [1024]u8 = "D:\\software\\llama-vulkan-x64\\llama-server.exe".* ++ @as([1024 - "D:\\software\\llama-vulkan-x64\\llama-server.exe".len]u8, @splat(0)),
     trimp_vl_model: [1024]u8 = "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-Q4_K_M.gguf".* ++ @as([1024 - "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-Q4_K_M.gguf".len]u8, @splat(0)),
     trimp_vl_mmproj: [1024]u8 = "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-mmproj-Q4_K_M.gguf".* ++ @as([1024 - "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-mmproj-Q4_K_M.gguf".len]u8, @splat(0)),
+    trimp_diagram_model: [1024]u8 = "D:\\software\\Trimp\\models\\Qwen3VL-4B-Instruct-Q4_K_M.gguf".* ++ @as([1024 - "D:\\software\\Trimp\\models\\Qwen3VL-4B-Instruct-Q4_K_M.gguf".len]u8, @splat(0)),
+    trimp_diagram_mmproj: [1024]u8 = "D:\\software\\Trimp\\models\\mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf".* ++ @as([1024 - "D:\\software\\Trimp\\models\\mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf".len]u8, @splat(0)),
 
     // Hotkeys & Exclusions
     hotkey_priority: bool = true,
@@ -327,6 +329,8 @@ pub const Config = struct {
                 self.trimp_llama_server = def.trimp_llama_server;
                 self.trimp_vl_model = def.trimp_vl_model;
                 self.trimp_vl_mmproj = def.trimp_vl_mmproj;
+                self.trimp_diagram_model = def.trimp_diagram_model;
+                self.trimp_diagram_mmproj = def.trimp_diagram_mmproj;
             },
             6 => {
                 self.hotkey_priority = def.hotkey_priority;
