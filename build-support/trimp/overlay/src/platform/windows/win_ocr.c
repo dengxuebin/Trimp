@@ -13,6 +13,7 @@ typedef struct win_ocr_job {
     uint32_t *pixels;
     int32_t width, height;
     bool table, notify;
+    bool needs_vl;
     snip_ocr_options_t options;
     char *text;
     size_t length;
@@ -84,14 +85,85 @@ static void __cdecl collect_line(void *ctx, int left, int top, int right, int bo
     lines->count++;
 }
 
+static bool table_like_boxes(const offline_lines_t *lines) {
+    int row_centers[128];
+    unsigned rows = 0;
+    for (UINT32 i = 0; i < lines->count; ++i) {
+        int ih = max(1, lines->rects[i].bottom - lines->rects[i].top);
+        bool has_peer = false;
+        for (UINT32 j = 0; j < lines->count; ++j) {
+            if (i == j) continue;
+            int jh = max(1, lines->rects[j].bottom - lines->rects[j].top);
+            int overlap = min(lines->rects[i].bottom, lines->rects[j].bottom) -
+                          max(lines->rects[i].top, lines->rects[j].top);
+            int min_height = min(ih, jh);
+            int x_gap = abs(lines->rects[i].left - lines->rects[j].left);
+            if (overlap * 2 >= min_height && x_gap >= max(18, min_height)) {
+                has_peer = true;
+                break;
+            }
+        }
+        if (!has_peer) continue;
+        int center = (lines->rects[i].top + lines->rects[i].bottom) / 2;
+        bool seen = false;
+        for (unsigned row = 0; row < rows; ++row)
+            if (abs(row_centers[row] - center) <= max(6, ih / 3)) { seen = true; break; }
+        if (!seen && rows < ARRAYSIZE(row_centers)) row_centers[rows++] = center;
+        if (rows >= 2) return true;
+    }
+    return false;
+}
+
+/* The offline detector does not expose per-token confidence. Treat explicit
+ * equation notation and common mathematical glyphs as a reason to ask VL. */
+static bool text_has_math_structure(const char *text, size_t length) {
+    static const char *const glyphs[] = {
+        "≤", "≥", "≠", "≈", "∑", "∫", "√", "∂", "∇", "π", "θ", "λ",
+        "α", "β", "γ", "Δ", "±", "×", "÷", "∞", "→", "↔"
+    };
+    if (!text || !length) return false;
+    for (size_t i = 0; i < ARRAYSIZE(glyphs); ++i)
+        if (strstr(text, glyphs[i])) return true;
+    for (const char *line = text; *line;) {
+        const char *end = strpbrk(line, "\r\n");
+        size_t n = end ? (size_t)(end - line) : strlen(line);
+        unsigned operators = 0, alnum = 0, digits = 0;
+        for (size_t i = 0; i < n; ++i) {
+            unsigned char c = (unsigned char)line[i];
+            if (c == '=' || c == '+' || c == '-' || c == '*' || c == '/' || c == '^' || c == '_')
+                operators++;
+            if ((c >= '0' && c <= '9')) digits++;
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+                alnum++;
+        }
+        if ((operators >= 2 && alnum >= 3) ||
+            (n <= 72 && memchr(line, '=', n) && digits && alnum >= 3))
+            return true;
+        if (!end) break;
+        line = end + 1;
+    }
+    return false;
+}
+
+static bool small_result_needs_vl(const win_ocr_job_t *job) {
+    if (!job->text || !job->length) return true;
+    if (job->width >= 320 && job->height >= 120 && job->length < 10) return true;
+    if (strstr(job->text, "\xEF\xBF\xBD")) return true;
+    return job->needs_vl || text_has_math_structure(job->text, job->length);
+}
+
 static HRESULT offline_recognize(win_ocr_job_t *job) {
     offline_lines_t *lines = calloc(1, sizeof(*lines));
     if (!lines) return E_OUTOFMEMORY;
     HRESULT hr = E_FAIL;
     if (win_ocr_offline(job->options.engine, job->pixels, job->width, job->height, collect_line, lines) && !lines->failed) {
+        job->needs_vl = table_like_boxes(lines);
         bool table = job->table && lines->count > 1 && lines->count <= 1024;
         hr = lines->count ? format_lines(job, lines->texts, lines->lens, lines->rects, lines->count,
                                          lines->total + 1, table) : S_FALSE;
+        if (SUCCEEDED(hr) && text_has_math_structure(job->text, job->length)) job->needs_vl = true;
+    } else {
+        job->needs_vl = true;
     }
     for (UINT32 i = 0; i < lines->count; ++i) free(lines->texts[i]);
     free(lines);
@@ -336,6 +408,27 @@ static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
     HWND daemon = job->daemon;
     job->status = job->options.engine == SNIP_OCR_SYSTEM ? system_recognize(job) :
                   job->options.engine >= SNIP_OCR_UMI ? online_recognize(job) : run_offline(job);
+    if (job->options.engine == SNIP_OCR_SMALL && (FAILED(job->status) || small_result_needs_vl(job))) {
+        char *small_text = job->text;
+        size_t small_length = job->length;
+        snip_ocr_options_t small_options = job->options;
+        job->text = NULL;
+        job->length = 0;
+        job->options.engine = SNIP_OCR_TRIMP_VL;
+        job->options.reserved = 0; /* Full-document prompt: text + tables + formulas. */
+        HRESULT vl_status = online_recognize(job);
+        if (SUCCEEDED(vl_status) && job->length) {
+            free(small_text);
+            job->status = vl_status;
+        } else {
+            free(job->text);
+            job->text = small_text;
+            job->length = small_length;
+            job->options = small_options;
+            if (SUCCEEDED(small_options.engine == SNIP_OCR_SMALL ? job->status : E_FAIL))
+                job->status = S_OK;
+        }
+    }
     InterlockedExchange(&job->done, 1);
     PostMessageW(daemon, WM_OCR_READY, 0, 0);
 }
