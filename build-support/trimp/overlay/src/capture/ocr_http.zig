@@ -226,7 +226,7 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
                 const number = diagram_number(value) orelse continue;
                 const x = @as(f64, @floatFromInt(left)) + band * (@as(f64, @floatFromInt(index)) + 0.5);
                 const y = @as(f64, @floatFromInt(bottom)) - ((number - minimum) / range * plot_height);
-                try diagram_append(&points, allocator, "{d},{d} ", . { @as(i32, @intFromFloat(@round(x))), @as(i32, @intFromFloat(@round(y))) });
+                try diagram_append(&points, allocator, "{d},{d} ", .{ @as(i32, @intFromFloat(@round(x))), @as(i32, @intFromFloat(@round(y))) });
             }
             try diagram_append(out, allocator,
                 "<polyline points=\"{s}\" fill=\"none\" stroke=\"{s}\" stroke-width=\"3\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
