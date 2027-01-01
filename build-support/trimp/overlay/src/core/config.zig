@@ -161,7 +161,7 @@ pub const Config = struct {
     picker_live: bool = false,
 
     // OCR
-    ocr_engine: u8 = 7,
+    ocr_engine: u8 = 1,
     umi_ocr_address: UmiAddress = .{},
     ocr_language: u8 = 0,
     ocr_accurate: bool = false,
