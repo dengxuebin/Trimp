@@ -167,6 +167,8 @@ pub const Config = struct {
     ocr_accurate: bool = false,
     ocr_enabled: bool = @import("features").ocr,
     ocr_preserve_table: bool = true,
+    // 0=automatic Small-first; 1=table; 2=formula; 3=diagram understanding.
+    trimp_vl_task: u8 = 0,
     trimp_llama_server: [1024]u8 = "D:\\software\\llama-vulkan-x64\\llama-server.exe".* ++ @as([1024 - "D:\\software\\llama-vulkan-x64\\llama-server.exe".len]u8, @splat(0)),
     trimp_vl_model: [1024]u8 = "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-Q4_K_M.gguf".* ++ @as([1024 - "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-Q4_K_M.gguf".len]u8, @splat(0)),
     trimp_vl_mmproj: [1024]u8 = "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-mmproj-Q4_K_M.gguf".* ++ @as([1024 - "D:\\software\\Trimp\\models\\paddle-ocr-vl-1.8-mmproj-Q4_K_M.gguf".len]u8, @splat(0)),
@@ -321,6 +323,7 @@ pub const Config = struct {
                 self.ocr_accurate = def.ocr_accurate;
                 self.ocr_enabled = def.ocr_enabled;
                 self.ocr_preserve_table = def.ocr_preserve_table;
+                self.trimp_vl_task = def.trimp_vl_task;
                 self.trimp_llama_server = def.trimp_llama_server;
                 self.trimp_vl_model = def.trimp_vl_model;
                 self.trimp_vl_mmproj = def.trimp_vl_mmproj;

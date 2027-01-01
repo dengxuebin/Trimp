@@ -175,6 +175,7 @@ const WidgetId = enum(u16) {
     ocr_accurate,
     ocr_model,
     clear_ocr_key,
+    trimp_vl_task,
     trimp_path_target,
     // Hotkeys
     hk_slot_0 = 700,
@@ -273,7 +274,7 @@ pub const PrefsUi = struct {
     choice_labels: [24][]const u8 = undefined,
     // Combo widgets retain their choice slices after layout() returns.
     // Keep translated Trimp options in persistent PrefsUi storage, not stack arrays.
-    trimp_task_choices: [2][]const u8 = undefined,
+    trimp_task_choices: [4][]const u8 = undefined,
     trimp_path_choices: [3][]const u8 = undefined,
     choice_count: usize = 0,
     editing_rate: bool = false,
@@ -546,8 +547,8 @@ pub const PrefsUi = struct {
                 // and PaddleOCR-VL through the user's llama.cpp server for tables/formulas.
                 const trimp = std.mem.eql(u8, @import("features").edition, "portable_standard");
                 if (trimp) {
-                    // Trimp is an automatic pipeline: Small first, whole-image
-                    // PaddleOCR-VL fallback. The user does not choose a model/task.
+                    // Trimp defaults to automatic Small-first recognition, with explicit
+                    // Table, Formula and Diagram Understanding modes when requested.
                     self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_text_hint));
                     self.add_text(x0, &y, pane_w, scale, switch (self.ocr_state) {
                         1, 4 => locale.tr(.ocr_ready),
@@ -564,6 +565,13 @@ pub const PrefsUi = struct {
                     }
                     y += dip(scale, 6);
                     self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_vl_hint));
+                    self.trimp_task_choices = .{
+                        locale.tr(.trimp_task_auto),
+                        locale.tr(.trimp_task_table),
+                        locale.tr(.trimp_task_formula),
+                        locale.tr(.trimp_task_diagram),
+                    };
+                    self.add_combo(x0, &y, split, field_w, row_h, gap, .trimp_vl_task, locale.tr(.trimp_vl_task), &self.trimp_task_choices, cfg.trimp_vl_task);
                     self.trimp_path_choices = .{ locale.tr(.trimp_server_path), locale.tr(.trimp_main_model_path), locale.tr(.trimp_mmproj_path) };
                     self.add_combo(x0, &y, split, field_w, row_h, gap, .trimp_path_target, locale.tr(.trimp_path_target), &self.trimp_path_choices, self.trimp_path_target);
                     const apply_w = dip(scale, 100);
@@ -1322,6 +1330,7 @@ pub const PrefsUi = struct {
                 cfg.rec_hdr = idx == 1;
             },
             .ocr_model => cfg.ocr_accurate = idx != 0,
+            .trimp_vl_task => cfg.trimp_vl_task = @intCast(@min(idx, 3)),
             .ocr_engine => cfg.ocr_engine = if (std.mem.eql(u8, @import("features").edition, "portable_standard")) 1 else @intCast(@min(idx, 6)),
             .trimp_path_target => self.trimp_path_target = @min(idx, 2),
             .ocr_language => cfg.ocr_language = @intCast(@min(idx, 8)),

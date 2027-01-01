@@ -42,7 +42,7 @@ def main() -> int:
       ("build.zig", 'if (edition == .installer) "sniplite" else b.fmt("sniplite {s}", .{@tagName(edition)})', 'switch (edition) { .portable_standard => "Trimp", .installer => "sniplite", else => b.fmt("sniplite {s}", .{@tagName(edition)}) }', 1),
       ("src/version.zig", "pub const major = 2;", "pub const major = 0;", 1),
       ("src/version.zig", "pub const minor = 0;", "pub const minor = 3;", 1),
-      ("src/version.zig", "pub const patch = 0;", "pub const patch = 2;", 1),
+      ("src/version.zig", "pub const patch = 0;", "pub const patch = 3;", 1),
       ("src/version.zig", 'pub const number = if (patch == 0) std.fmt.comptimePrint("{d}.{d}", .{ major, minor }) else std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 'pub const number = std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 1),
       ("src/core/config.zig", 'pub const product = "sniplite " ++ version;', 'pub const product = "Trimp " ++ version;', 1),
       ("src/core/config.zig", "ocr_engine: u8 = 0,", "ocr_engine: u8 = 1,", 1),
@@ -161,11 +161,11 @@ def main() -> int:
       ("src/ui/views/capture_bar.zig", "            if (!Actions.visible(id, state.pin_edit, state.show_ocr)) continue;", "            if (!button_visible(id, state)) continue;", 1),
       ("src/ui/views/capture_bar.zig", "            .action_redo,  .action_ocr, .action_ocr_copy, .action_long, .action_rec,", "            .action_redo,  .action_ocr, .action_ocr_table, .action_ocr_copy, .action_long, .action_rec,", 1),
       ("src/ui/views/capture_bar.zig", "            if (!Actions.visible(id, state.pin_edit, state.show_ocr) or !actions.enabled(id)) continue;", "            if (!button_visible(id, state) or !actions.enabled(id)) continue;", 1),
-      ("src/capture/session.zig", "    modules: struct { ocr: bool = false } = .{},", "    modules: struct { ocr: bool = false } = .{},\n    // 0=text, 1=table, 2=formula; 0xff uses the configured default task.\n    vl_ocr_task: u8 = 0xff,", 1),
-      ("src/capture/session.zig", "    pub fn has_ocr(self: *const OverlaySession) bool {\n        return @import(\"features\").ocr and self.modules.ocr and self.cfg.ocr_enabled and self.platform.ocr_recognize_async != null;\n    }", "    pub fn has_ocr(self: *const OverlaySession) bool {\n        return @import(\"features\").ocr and self.modules.ocr and self.cfg.ocr_enabled and self.platform.ocr_recognize_async != null;\n    }\n\n    pub fn ocr_task(self: *const OverlaySession) u8 {\n        if (self.vl_ocr_task <= 2) return self.vl_ocr_task;\n        return if (self.cfg.ocr_accurate) 2 else 1;\n    }", 1),
+      ("src/capture/session.zig", "    modules: struct { ocr: bool = false } = .{},", "    modules: struct { ocr: bool = false } = .{},\n    // 0=automatic classifier; 1=table; 2=formula; 3=diagram understanding.\n    vl_ocr_task: u8 = 0xff,", 1),
+      ("src/capture/session.zig", "    pub fn has_ocr(self: *const OverlaySession) bool {\n        return @import(\"features\").ocr and self.modules.ocr and self.cfg.ocr_enabled and self.platform.ocr_recognize_async != null;\n    }", "    pub fn has_ocr(self: *const OverlaySession) bool {\n        return @import(\"features\").ocr and self.modules.ocr and self.cfg.ocr_enabled and self.platform.ocr_recognize_async != null;\n    }\n\n    pub fn ocr_task(self: *const OverlaySession) u8 {\n        if (self.vl_ocr_task <= 3) return self.vl_ocr_task;\n        return self.cfg.trimp_vl_task;\n    }", 1),
       ("src/capture/session.zig", "                    .show_ocr = self.has_ocr(),", "                    .show_ocr = self.has_ocr(),\n                    .trimp_vl = self.cfg.ocr_engine == 7,", 1),
       ("src/capture/session.zig", "            .tool = self.active_tool,\n            .groups = self.groups,\n            .pin_edit = self.pin_edit,\n            .show_ocr = self.has_ocr(),", "            .tool = self.active_tool,\n            .groups = self.groups,\n            .pin_edit = self.pin_edit,\n            .show_ocr = self.has_ocr(),\n            .trimp_vl = self.cfg.ocr_engine == 7,", 1),
-      ("src/capture/session.zig", "            .action_ocr => self.run_selection(.ocr_show),\n            .action_ocr_copy => self.run_selection(.ocr_copy),", "            .action_ocr => {\n                self.vl_ocr_task = 0;\n                self.run_selection(.ocr_show);\n            },\n            .action_ocr_table => {\n                self.vl_ocr_task = 1;\n                self.run_selection(.ocr_show);\n            },\n            .action_ocr_copy => {\n                if (self.cfg.ocr_engine == 7) {\n                    self.vl_ocr_task = 2;\n                    self.run_selection(.ocr_show);\n                } else self.run_selection(.ocr_copy);\n            },", 1),
+      ("src/capture/session.zig", "            .action_ocr => self.run_selection(.ocr_show),\n            .action_ocr_copy => self.run_selection(.ocr_copy),", "            .action_ocr => {\n                self.vl_ocr_task = self.cfg.trimp_vl_task;\n                self.run_selection(.ocr_show);\n            },\n            .action_ocr_table => {\n                self.vl_ocr_task = 1;\n                self.run_selection(.ocr_show);\n            },\n            .action_ocr_copy => {\n                if (self.cfg.ocr_engine == 7) {\n                    self.vl_ocr_task = 2;\n                    self.run_selection(.ocr_show);\n                } else self.run_selection(.ocr_copy);\n            },", 1),
       ("src/capture/session.zig", "        self.emit(.end, 0);\n        self.phase = .idle;\n        self.intent = .edit;", "        self.emit(.end, 0);\n        self.phase = .idle;\n        self.vl_ocr_task = 0xff;\n        self.intent = .edit;", 1),
     ]
     for rel, old, new, n in toolbar_patches:
@@ -416,7 +416,7 @@ static void ocr_save(ocr_view_t *v) {
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v);",
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v->export_text);\n            free(v);", 1)
 
-    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.2\n", encoding="ascii")
+    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.3\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 

@@ -472,6 +472,8 @@ static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
     HWND daemon = job->daemon;
     job->status = job->options.engine == SNIP_OCR_SYSTEM ? system_recognize(job) :
                   job->options.engine >= SNIP_OCR_UMI ? online_recognize(job) : run_offline(job);
+    if (job->options.engine == SNIP_OCR_TRIMP_VL && SUCCEEDED(job->status) && job->length)
+        normalize_vl_output(job);
     if (job->options.engine == SNIP_OCR_SMALL && (FAILED(job->status) || small_result_needs_vl(job))) {
         char *small_text = job->text;
         size_t small_length = job->length;
@@ -572,6 +574,9 @@ bool win_ocr_recognize_async(void *ctx,
     job->notify = snip_core_notices_enabled();
     if (job->notify) win_notice_anchor();
     job->options = snip_core_ocr_options();
+    /* Explicit table/formula/diagram modes bypass Small; mode 0 remains Small-first. */
+    if (job->options.engine == SNIP_OCR_SMALL && job->options.reserved > 0 && job->options.reserved <= 3)
+        job->options.engine = SNIP_OCR_TRIMP_VL;
     if (!win_ocr_model_ready(job->options.engine)) {
         win_label_t text;
         if (job->notify) win_ocr_notice(win_label(text, WL_INSTALL_OCR_IN_PREFERENCES_FIRST), 3000);
