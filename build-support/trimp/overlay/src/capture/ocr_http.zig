@@ -25,7 +25,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
         }),
         7 => blk: {
             const prompt: text = switch (vl_task) {
-                0 => "Document Recognition: Read the entire image in natural reading order. Include every heading, paragraph, label, caption, footnote and annotation. Preserve tables as Markdown tables and mathematical or scientific expressions as LaTeX. Do not omit ordinary text when tables or formulas are present. Return only the complete recognized content.",
+                0 => "Document Recognition: Read all visible content in natural order, including headings, paragraphs, labels, captions, tables and math. Output tables as Markdown and formulas as LaTeX; do not omit ordinary text.",
                 1 => "Table Recognition:",
                 2 => "Formula Recognition:",
                 else => return 0,
