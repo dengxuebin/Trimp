@@ -4,19 +4,20 @@ Trimp is a Windows x64 portable screenshot and OCR application based on the pinn
 
 This repository contains **Trimp-specific native source overlays, patch tooling, the application icon, and the Windows build workflow**. The upstream source is checked out by the workflow at a fixed commit; it is not vendored here.
 
-## Current release: 0.3.0 Portable Standard
+## Current release: 0.3.2 Portable Standard
 
-Trimp 0.3.0 introduces a single-button, **Small-first OCR pipeline with PaddleOCR-VL fallback**:
+Trimp 0.3.2 carries forward the single-button, **Small-first OCR pipeline** with structured table and diagram output. The OCR toolbar action and the in-progress recognition notice both display **“Recognizing”**:
 
-- Press `Ctrl+O` to run the one native recognition action.
-- PP-OCRv6 Small is the first-stage recognizer for ordinary text.
-- Table-like layout, mathematical notation, empty output, or obviously insufficient Small output triggers PaddleOCR-VL.
-- The fallback sends the **entire screenshot** to VL and asks it to preserve reading order, ordinary text, Markdown tables, and LaTeX formulas.
-- If VL fails, the original Small result is retained.
-- The UI does not expose manual model/task selection. VL service, model, and mmproj paths remain configurable in preferences.
+- Press \`Ctrl+O\` to run the same native recognition action; Trimp selects the processing path automatically.
+- PP-OCRv6 Small remains the first-stage recognizer for ordinary text.
+- Table-like geometry, diagram-like spatial layouts, mathematical notation, empty output, or obviously insufficient Small output can trigger PaddleOCR-VL.
+- VL classifies the image as text, a data table, or a diagram/chart and returns a stable format marker.
+- PaddleOCR table tokens (\`<fcel>\`, \`<nl>\`, \`<lcel>\`, \`<ecel>\`) are normalized into rows and tab-separated cells; split currency cells such as \`$\` + \`106,010\` are joined.
+- The OCR result panel includes **Save**: tables save as UTF-8-BOM CSV (or Markdown from the Markdown view), diagrams display a Markdown summary and save structured JSON, and ordinary text saves as TXT.
+- Diagram JSON preserves groups, nodes, normalized positions, edges, direction, reading order, chart data, and uncertainty notes. Mermaid text is requested when meaningful; SVG reconstruction is not included in this release.
+- If VL fails, the original Small result is retained. No additional model is bundled; existing PaddleOCR-VL server/model/mmproj settings are reused.
 
-The automatic escalation checks are heuristic. The Windows build and shared core test suite passed, but full desktop interaction and real-world GGUF inference still require user testing on Windows.
-
+The table-token parser has a source-level unit test. The Windows build and shared core test suite are checked in Actions; actual GUI behavior and real GGUF inference still require manual Windows testing with representative tables and diagrams.
 ## Build
 
 The workflow `.github/workflows/build-trimp-gguf-ocr.yml` runs on pushes to `main` and can also be started manually with `workflow_dispatch`.
@@ -26,7 +27,7 @@ It:
 2. Audits the Trimp GGUF and Small-first OCR overlays.
 3. Applies `build-support/trimp/apply_trimp_patch.py`.
 4. Applies the multi-size Trimp application icon.
-5. Builds `trimp_0.3.0_portable_standard.exe` for Windows x64 with Zig 0.17.1.
+5. Builds `trimp_0.3.2_portable_standard.exe` for Windows x64 with Zig 0.17.1.
 6. Runs the Trimp and shared core test suite, verifies file version and SHA-256, then uploads the EXE as a workflow artifact.
 
 The workflow artifact is temporary (14-day retention). A downloadable binary is also provided in the successful workflow run's Artifacts section.

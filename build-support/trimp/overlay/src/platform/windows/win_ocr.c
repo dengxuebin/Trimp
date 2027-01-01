@@ -152,12 +152,76 @@ static bool small_result_needs_vl(const win_ocr_job_t *job) {
     return job->needs_vl || text_has_math_structure(job->text, job->length);
 }
 
+
+/* Diagram layouts often have short labels spread over several independent
+ * horizontal and vertical regions rather than a repeated tabular grid. */
+static bool diagram_like_boxes(const offline_lines_t *lines, int width, int height) {
+    if (lines->count < 10 || width < 320 || height < 120) return false;
+    unsigned x_bins[5] = {0}, y_bins[5] = {0}, short_labels = 0;
+    for (UINT32 i = 0; i < lines->count; ++i) {
+        if (lines->lens[i] > 48) continue;
+        int cx = (lines->rects[i].left + lines->rects[i].right) / 2;
+        int cy = (lines->rects[i].top + lines->rects[i].bottom) / 2;
+        unsigned xb = (unsigned)min(4, max(0, (int)((int64_t)cx * 5 / width)));
+        unsigned yb = (unsigned)min(4, max(0, (int)((int64_t)cy * 5 / height)));
+        x_bins[xb]++;
+        y_bins[yb]++;
+        short_labels++;
+    }
+    unsigned xs = 0, ys = 0;
+    for (unsigned i = 0; i < ARRAYSIZE(x_bins); ++i) {
+        xs += x_bins[i] != 0;
+        ys += y_bins[i] != 0;
+    }
+    return short_labels >= 8 && xs >= 3 && ys >= 3;
+}
+
+/* Add a stable format marker and normalize PaddleOCR-VL's HTML-like table
+ * cell stream before the result reaches the native editor or clipboard. */
+static void normalize_vl_output(win_ocr_job_t *job) {
+    static const char marker[] = "@@TRIMP_TABLE_TSV@@";
+    if (!job->text || !job->length) return;
+    bool marked = job->length >= sizeof(marker) - 1 &&
+                  memcmp(job->text, marker, sizeof(marker) - 1) == 0;
+    const char *src = job->text;
+    size_t src_len = job->length;
+    if (marked) {
+        src += sizeof(marker) - 1;
+        src_len -= sizeof(marker) - 1;
+        if (src_len && *src == '\r') { ++src; --src_len; }
+        if (src_len && *src == '\n') { ++src; --src_len; }
+    } else if (!strstr(job->text, "<fcel>") && !strstr(job->text, "<nl>")) {
+        return;
+    }
+    char *normalized = malloc(src_len + 1);
+    if (!normalized) return;
+    size_t n = snip_ocr_normalize_table(src, src_len, normalized, src_len);
+    if (!n) {
+        free(normalized);
+        return;
+    }
+    size_t prefix = sizeof(marker) - 1;
+    char *combined = malloc(prefix + 1 + n + 1);
+    if (!combined) {
+        free(normalized);
+        return;
+    }
+    memcpy(combined, marker, prefix);
+    combined[prefix] = '\n';
+    memcpy(combined + prefix + 1, normalized, n);
+    combined[prefix + 1 + n] = 0;
+    free(normalized);
+    free(job->text);
+    job->text = combined;
+    job->length = prefix + 1 + n;
+}
+
 static HRESULT offline_recognize(win_ocr_job_t *job) {
     offline_lines_t *lines = calloc(1, sizeof(*lines));
     if (!lines) return E_OUTOFMEMORY;
     HRESULT hr = E_FAIL;
     if (win_ocr_offline(job->options.engine, job->pixels, job->width, job->height, collect_line, lines) && !lines->failed) {
-        job->needs_vl = table_like_boxes(lines);
+        job->needs_vl = table_like_boxes(lines) || diagram_like_boxes(lines, job->width, job->height);
         bool table = job->table && lines->count > 1 && lines->count <= 1024;
         hr = lines->count ? format_lines(job, lines->texts, lines->lens, lines->rects, lines->count,
                                          lines->total + 1, table) : S_FALSE;
@@ -419,6 +483,7 @@ static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
         job->options.reserved = 0; /* Full-document prompt: text + tables + formulas. */
         HRESULT vl_status = online_recognize(job);
         if (SUCCEEDED(vl_status) && job->length) {
+            normalize_vl_output(job);
             free(small_text);
             job->status = vl_status;
         } else {
@@ -441,7 +506,7 @@ static void CALLBACK ocr_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time) {
     if ((recognizing != NULL) != (id == OCR_HINT) || (recognizing && !recognizing->notify)) return;
     KillTimer(hwnd, id);
     win_label_t text;
-    if (id == OCR_HINT) win_ocr_notice(win_label(text, WL_RECOGNIZING_TEXT), 0);
+    if (id == OCR_HINT) win_ocr_notice(win_label(text, WL_RECOGNIZING), 0);
     else release_worker(false);
 }
 

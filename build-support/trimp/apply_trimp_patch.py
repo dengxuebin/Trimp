@@ -42,6 +42,7 @@ def main() -> int:
       ("build.zig", 'if (edition == .installer) "sniplite" else b.fmt("sniplite {s}", .{@tagName(edition)})', 'switch (edition) { .portable_standard => "Trimp", .installer => "sniplite", else => b.fmt("sniplite {s}", .{@tagName(edition)}) }', 1),
       ("src/version.zig", "pub const major = 2;", "pub const major = 0;", 1),
       ("src/version.zig", "pub const minor = 0;", "pub const minor = 3;", 1),
+      ("src/version.zig", "pub const patch = 0;", "pub const patch = 2;", 1),
       ("src/version.zig", 'pub const number = if (patch == 0) std.fmt.comptimePrint("{d}.{d}", .{ major, minor }) else std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 'pub const number = std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 1),
       ("src/core/config.zig", 'pub const product = "sniplite " ++ version;', 'pub const product = "Trimp " ++ version;', 1),
       ("src/core/config.zig", "ocr_engine: u8 = 0,", "ocr_engine: u8 = 1,", 1),
@@ -92,6 +93,15 @@ def main() -> int:
         backup = win.with_suffix(win.suffix + ".trimp-upstream.bak")
         if not backup.exists(): shutil.copy2(win, backup)
         win.write_text(result, encoding="utf-8", newline="")
+
+    # Keep the OCR button label and the asynchronous progress notice consistent.
+    replace(
+        root,
+        "src/platform/windows/labels.tsv",
+        "Recognizing text…\t正在识别...\t正在辨識...\t読み取り中...\t인식 중...\tLecture du texte...\tText wird erkannt...\tLeyendo el texto...",
+        "Recognizing\t识别\t识别\t読み取り中...\t인식 중...\tLecture du texte...\tText wird erkannt...\tLeyendo el texto...",
+        1,
+    )
 
     # Copy Trimp-only UI, config, and Windows GGUF OCR integration over the
     # pristine pinned sniplite source after its portable_standard branding patch.
@@ -189,7 +199,224 @@ def main() -> int:
     for rel, old, new, n in auto_patches:
         replace(root, rel, old, new, n)
 
-    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.0\n", encoding="ascii")
+
+    # Add first-class file export to the existing native OCR result panel.
+    ocr_copy_old = r"""static void ocr_copy(ocr_view_t *v) {
+    int n = GetWindowTextLengthW(v->edit);
+    if (n <= 0) return;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, ((size_t)n + 1) * sizeof(wchar_t));
+    wchar_t *text = mem ? GlobalLock(mem) : NULL;
+    if (text && !GetWindowTextW(v->edit, text, n + 1)) {
+        GlobalUnlock(mem);
+        text = NULL;
+    }
+    if (publish_text(v->hwnd, mem, text, &v->anchor)) ocr_close(v, true);
+    else MessageBeep(MB_ICONWARNING);
+}"""
+    ocr_save_impl = r'''
+static char *ocr_csv_from_tsv(const char *src, size_t len, size_t *out_len) {
+    if (!src || !out_len || len > (SIZE_MAX - 64) / 3) return NULL;
+    char *out = malloc(len * 3 + 64);
+    if (!out) return NULL;
+    size_t i = 0, used = 0;
+    while (i < len) {
+        size_t start = i;
+        while (i < len && src[i] != '\t' && src[i] != '\r' && src[i] != '\n') ++i;
+        size_t cell_len = i - start;
+        bool quote = cell_len && (src[start] == ' ' || src[start] == '\t' || src[start + cell_len - 1] == ' ');
+        for (size_t j = start; j < i; ++j)
+            if (src[j] == ',' || src[j] == '"' || src[j] == '\r' || src[j] == '\n') quote = true;
+        if (quote) out[used++] = '"';
+        for (size_t j = start; j < i; ++j) {
+            if (src[j] == '"') out[used++] = '"';
+            out[used++] = src[j];
+        }
+        if (quote) out[used++] = '"';
+        if (i < len && src[i] == '\t') {
+            out[used++] = ',';
+            ++i;
+        } else if (i < len) {
+            if (src[i] == '\r') ++i;
+            if (i < len && src[i] == '\n') ++i;
+            out[used++] = '\r';
+            out[used++] = '\n';
+        }
+    }
+    *out_len = used;
+    return out;
+}
+
+static bool ocr_write_export(const wchar_t *path, const char *data, size_t len, bool csv) {
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    bool ok = true;
+    if (csv) {
+        static const BYTE bom[] = {0xef, 0xbb, 0xbf};
+        DWORD written = 0;
+        ok = WriteFile(file, bom, sizeof(bom), &written, NULL) && written == sizeof(bom);
+    }
+    size_t offset = 0;
+    while (ok && offset < len) {
+        DWORD chunk = (DWORD)min(len - offset, (size_t)(1u << 20));
+        DWORD written = 0;
+        ok = WriteFile(file, data + offset, chunk, &written, NULL) && written == chunk;
+        offset += written;
+    }
+    if (!CloseHandle(file)) ok = false;
+    if (!ok) DeleteFileW(path);
+    return ok;
+}
+
+static void ocr_save(ocr_view_t *v) {
+    if (!v || !v->edit) return;
+    bool csv = v->export_kind == 1 && !v->markdown;
+    bool markdown = v->export_kind == 1 && v->markdown;
+    bool json = v->export_kind == 2;
+    const wchar_t *filter = csv ? L"CSV (*.csv)\0*.csv\0\0" :
+                            markdown ? L"Markdown (*.md)\0*.md\0\0" :
+                            json ? L"JSON (*.json)\0*.json\0\0" : L"Text (*.txt)\0*.txt\0\0";
+    const wchar_t *ext = csv ? L"csv" : markdown ? L"md" : json ? L"json" : L"txt";
+    wchar_t path[MAX_PATH];
+    lstrcpyW(path, csv ? L"Trimp.csv" : markdown ? L"Trimp.md" : json ? L"Trimp.json" : L"Trimp.txt");
+    OPENFILENAMEW ofn = {0};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = v->hwnd;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrDefExt = ext;
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = ARRAYSIZE(path);
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&ofn)) {
+        if (CommDlgExtendedError()) MessageBeep(MB_ICONWARNING);
+        return;
+    }
+
+    const char *utf8 = NULL;
+    size_t utf8_len = 0;
+    char *owned_utf8 = NULL, *csv_text = NULL;
+    if (json && v->export_text && v->export_len) {
+        utf8 = v->export_text;
+        utf8_len = v->export_len;
+    } else {
+        int units = GetWindowTextLengthW(v->edit);
+        if (units <= 0) return;
+        wchar_t *wide = malloc(((size_t)units + 1) * sizeof(wchar_t));
+        if (!wide || GetWindowTextW(v->edit, wide, units + 1) != units) {
+            free(wide);
+            return;
+        }
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, wide, units, NULL, 0, NULL, NULL);
+        if (bytes <= 0) {
+            free(wide);
+            return;
+        }
+        owned_utf8 = malloc((size_t)bytes);
+        if (owned_utf8) WideCharToMultiByte(CP_UTF8, 0, wide, units, owned_utf8, bytes, NULL, NULL);
+        free(wide);
+        if (!owned_utf8) return;
+        utf8 = owned_utf8;
+        utf8_len = (size_t)bytes;
+    }
+    if (csv) {
+        size_t converted_len = 0;
+        csv_text = ocr_csv_from_tsv(utf8, utf8_len, &converted_len);
+        if (!csv_text) {
+            free(owned_utf8);
+            MessageBeep(MB_ICONWARNING);
+            return;
+        }
+        utf8 = csv_text;
+        utf8_len = converted_len;
+    }
+    if (ocr_write_export(path, utf8, utf8_len, csv)) win_command_notice(path);
+    else MessageBeep(MB_ICONWARNING);
+    free(csv_text);
+    free(owned_utf8);
+}
+'''
+    replace(root, "src/platform/windows/win_io.c", "enum { OCR_EDIT = 1000, OCR_COPY, OCR_TABLE, OCR_MD };",
+            "enum { OCR_EDIT = 1000, OCR_COPY, OCR_TABLE, OCR_MD, OCR_SAVE };", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "    bool dark, table, markdown;\n    POINT anchor;\n    wchar_t *draft[3];\n    size_t len;\n    char text[];",
+            "    bool dark, table, markdown;\n    unsigned export_kind; /* 0=text, 1=table, 2=diagram */\n    char *export_text;\n    size_t export_len;\n    POINT anchor;\n    wchar_t *draft[3];\n    size_t len;\n    char text[];", 1)
+    replace(root, "src/platform/windows/win_io.c", ocr_copy_old, ocr_copy_old + "\n" + ocr_save_impl, 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "    int w = max(1, min(ocr_px(v, 84), (r.right - 5 * gap) / 4));\n    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap) };\n    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD };",
+            "    int w = max(1, min(ocr_px(v, 76), (r.right - 5 * gap) / 4));\n    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap), w };\n    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD, OCR_SAVE };", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "            bool copy = d->CtlID == OCR_COPY && !(d->itemState & ODS_DISABLED);",
+            "            bool copy = (d->CtlID == OCR_COPY || d->CtlID == OCR_SAVE) && !(d->itemState & ODS_DISABLED);", 1)
+
+    ocr_open_prefix_old = """static void ocr_open(win_context_t *win, win_display_slot_t *slot, snip_rect_t region, const char *text, size_t len) {
+    if (!win || !text || len > 16 * 1024 * 1024) return;"""
+    ocr_open_prefix_new = r"""static void ocr_open(win_context_t *win, win_display_slot_t *slot, snip_rect_t region, const char *text, size_t len) {
+    const char *payload = text, *export_text = NULL;
+    size_t payload_len = len, export_len = 0;
+    unsigned export_kind = 0;
+    static const char table_marker[] = "@@TRIMP_TABLE_TSV@@";
+    static const char text_marker[] = "@@TRIMP_TEXT@@";
+    static const char diagram_md_marker[] = "@@TRIMP_DIAGRAM_MD@@";
+    static const char diagram_json_marker[] = "@@TRIMP_DIAGRAM_JSON@@";
+    if (text && len >= sizeof(table_marker) - 1 && !memcmp(text, table_marker, sizeof(table_marker) - 1)) {
+        export_kind = 1;
+        payload = text + sizeof(table_marker) - 1;
+        payload_len = len - (sizeof(table_marker) - 1);
+        if (payload_len && *payload == '\r') { ++payload; --payload_len; }
+        if (payload_len && *payload == '\n') { ++payload; --payload_len; }
+    } else if (text && len >= sizeof(text_marker) - 1 && !memcmp(text, text_marker, sizeof(text_marker) - 1)) {
+        payload = text + sizeof(text_marker) - 1;
+        payload_len = len - (sizeof(text_marker) - 1);
+        if (payload_len && *payload == '\r') { ++payload; --payload_len; }
+        if (payload_len && *payload == '\n') { ++payload; --payload_len; }
+    } else if (text && len >= sizeof(diagram_md_marker) - 1 &&
+               !memcmp(text, diagram_md_marker, sizeof(diagram_md_marker) - 1)) {
+        export_kind = 2;
+        payload = text + sizeof(diagram_md_marker) - 1;
+        payload_len = len - (sizeof(diagram_md_marker) - 1);
+        if (payload_len && *payload == '\r') { ++payload; --payload_len; }
+        if (payload_len && *payload == '\n') { ++payload; --payload_len; }
+        char *tag = strstr(payload, "\n@@TRIMP_DIAGRAM_JSON@@");
+        if (tag) {
+            payload_len = (size_t)(tag - payload);
+            export_text = tag + 1 + sizeof(diagram_json_marker) - 1;
+            if (*export_text == '\r') ++export_text;
+            if (*export_text == '\n') ++export_text;
+            export_len = len - (size_t)(export_text - text);
+        } else {
+            export_kind = 0;
+        }
+    } else if (text && len >= sizeof(diagram_json_marker) - 1 &&
+               !memcmp(text, diagram_json_marker, sizeof(diagram_json_marker) - 1)) {
+        export_kind = 2;
+        payload = text + sizeof(diagram_json_marker) - 1;
+        payload_len = len - (sizeof(diagram_json_marker) - 1);
+        if (payload_len && *payload == '\r') { ++payload; --payload_len; }
+        if (payload_len && *payload == '\n') { ++payload; --payload_len; }
+        export_text = payload;
+        export_len = payload_len;
+    } else if (text && memchr(text, '\t', len)) {
+        export_kind = 1;
+    }
+    if (export_kind == 0 && payload && memchr(payload, '\t', payload_len)) export_kind = 1;
+    if (!win || !payload || payload_len > 16 * 1024 * 1024) return;"""
+    replace(root, "src/platform/windows/win_io.c", ocr_open_prefix_old, ocr_open_prefix_new, 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "    v->len = len;\n    memcpy(v->text, text, len);",
+            "    v->len = payload_len;\n    v->export_kind = export_kind;\n    memcpy(v->text, payload, payload_len);\n    if (export_text && export_len) {\n        v->export_text = malloc(export_len + 1);\n        if (!v->export_text) { free(v); DestroyWindow(hwnd); return; }\n        memcpy(v->export_text, export_text, export_len);\n        v->export_text[export_len] = 0;\n        v->export_len = export_len;\n    }", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "        bool table = memchr(text, '\\t', len) != NULL;",
+            "        bool table = export_kind == 1 || memchr(payload, '\\t', payload_len) != NULL;", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "        }\n        int columns = ocr_edit(v, table, false);",
+            "        }\n        if (!CreateWindowExW(0, L\"BUTTON\", L\"Save\", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,\n                             0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)OCR_SAVE, win->instance, NULL)) {\n            DestroyWindow(hwnd);\n            return;\n        }\n        int columns = ocr_edit(v, table, false);", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;",
+            "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;\n                case OCR_SAVE: ocr_save(v); return 0;", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v);",
+            "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v->export_text);\n            free(v);", 1)
+
+    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.2\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 
