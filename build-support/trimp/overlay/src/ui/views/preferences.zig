@@ -50,6 +50,8 @@ pub const HostAction = enum(u32) {
     trimp_server_path = 34,
     trimp_model_path = 35,
     trimp_mmproj_path = 36,
+    trimp_diagram_model_path = 37,
+    trimp_diagram_mmproj_path = 38,
 };
 
 // Quantize before requesting a repaint. The status text remains visible
