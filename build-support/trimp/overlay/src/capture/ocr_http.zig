@@ -129,15 +129,14 @@ fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptim
 
 fn diagram_escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, source: []const u8) !void {
     for (source) |ch| {
-        const escaped: []const u8 = switch (ch) {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            '\'' => "&apos;",
-            else => &.{ch},
-        };
-        try out.appendSlice(allocator, escaped);
+        switch (ch) {
+            '&' => try out.appendSlice(allocator, "&amp;"),
+            '<' => try out.appendSlice(allocator, "&lt;"),
+            '>' => try out.appendSlice(allocator, "&gt;"),
+            '"' => try out.appendSlice(allocator, "&quot;"),
+            '\'' => try out.appendSlice(allocator, "&apos;"),
+            else => try out.append(allocator, ch),
+        }
     }
 }
 
@@ -256,10 +255,10 @@ pub export fn snip_ocr_diagram_svg(src: [*]const u8, size: usize, out: [*]u8, ca
 
 test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
     const source =
-        "{\\"title\\":\\"Flow & safety\\",\\"nodes\\":[" ++
-        "{\\"id\\":\\"a\\",\\"label\\":\\"Input <raw>\\",\\"x\\":0.2,\\"y\\":0.4}," ++
-        "{\\"id\\":\\"b\\",\\"label\\":\\"Decision\\",\\"kind\\":\\"decision\\",\\"x\\":0.8,\\"y\\":0.6}]," ++
-        "\\"edges\\":[{\\"from\\":\\"a\\",\\"to\\":\\"b\\",\\"label\\":\\"check\\",\\"direction\\":\\"forward\\"}]}";
+        "{\"title\":\"Flow & safety\",\"nodes\":[" ++
+        "{\"id\":\"a\",\"label\":\"Input <raw>\",\"x\":0.2,\"y\":0.4}," ++
+        "{\"id\":\"b\",\"label\":\"Decision\",\"kind\":\"decision\",\"x\":0.8,\"y\":0.6}]," ++
+        "\"edges\":[{\"from\":\"a\",\"to\":\"b\",\"label\":\"check\",\"direction\":\"forward\"}]}";
     var out: [16384]u8 = undefined;
     const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
     try std.testing.expect(len > 0);
