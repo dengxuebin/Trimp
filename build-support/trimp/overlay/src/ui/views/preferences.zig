@@ -546,43 +546,38 @@ pub const PrefsUi = struct {
                 // and PaddleOCR-VL through the user's llama.cpp server for tables/formulas.
                 const trimp = std.mem.eql(u8, @import("features").edition, "portable_standard");
                 if (trimp) {
-                    const is_vl = cfg.ocr_engine == 7;
-                    self.add_combo(x0, &y, split, field_w, row_h, gap, .ocr_engine, locale.tr(.ocr_provider), &trimp_ocr_models, @intFromBool(is_vl));
-                    if (is_vl) {
-                        self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_vl_hint));
-                        self.trimp_task_choices = .{ locale.tr(.trimp_task_table), locale.tr(.trimp_task_formula) };
-                        self.add_combo(x0, &y, split, field_w, row_h, gap, .ocr_model, locale.tr(.trimp_vl_task), &self.trimp_task_choices, @intFromBool(cfg.ocr_accurate));
-                        self.trimp_path_choices = .{ locale.tr(.trimp_server_path), locale.tr(.trimp_main_model_path), locale.tr(.trimp_mmproj_path) };
-                        self.add_combo(x0, &y, split, field_w, row_h, gap, .trimp_path_target, locale.tr(.trimp_path_target), &self.trimp_path_choices, self.trimp_path_target);
-                        const apply_w = dip(scale, 100);
-                        self.field = switch (self.trimp_path_target) {
-                            0 => .trimp_server_path,
-                            1 => .trimp_model_path,
-                            else => .trimp_mmproj_path,
-                        };
-                        self.field_rect = .{ .left = x0, .top = y, .right = x0 + pane_w - apply_w - gap, .bottom = y + row_h };
-                        self.add_button(x0 + pane_w - apply_w, &y, apply_w, row_h, gap, .field_apply, locale.tr(.trimp_apply_path));
-                        self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_server_auto));
-                    } else {
-                        self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_text_hint));
-                        self.add_text(x0, &y, pane_w, scale, switch (self.ocr_state) {
-                            1, 4 => locale.tr(.ocr_ready),
-                            2 => locale.tr(.ocr_downloading),
-                            3 => locale.tr(.ocr_failure),
-                            else => locale.tr(.ocr_missing),
-                        });
-                        if (self.ocr_state == 2) self.add_progress(x0, &y, pane_w, scale);
-                        y += dip(scale, 4);
-                        if (self.ocr_state == 1) {
-                            self.add_button(x0, &y, btn_w, row_h, gap, .ocr_remove, locale.tr(.ocr_uninstall));
-                        } else if (self.ocr_state != 2) {
-                            self.add_button(x0, &y, btn_w, row_h, gap, .ocr_install, locale.tr(.ocr_get));
-                        }
+                    // Trimp is an automatic pipeline: Small first, whole-image
+                    // PaddleOCR-VL fallback. The user does not choose a model/task.
+                    self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_text_hint));
+                    self.add_text(x0, &y, pane_w, scale, switch (self.ocr_state) {
+                        1, 4 => locale.tr(.ocr_ready),
+                        2 => locale.tr(.ocr_downloading),
+                        3 => locale.tr(.ocr_failure),
+                        else => locale.tr(.ocr_missing),
+                    });
+                    if (self.ocr_state == 2) self.add_progress(x0, &y, pane_w, scale);
+                    y += dip(scale, 4);
+                    if (self.ocr_state == 1) {
+                        self.add_button(x0, &y, btn_w, row_h, gap, .ocr_remove, locale.tr(.ocr_uninstall));
+                    } else if (self.ocr_state != 2) {
+                        self.add_button(x0, &y, btn_w, row_h, gap, .ocr_install, locale.tr(.ocr_get));
                     }
-                    if ((is_vl and self.ocr_state == 4) or (!is_vl and (self.ocr_state == 1 or self.ocr_state == 4))) {
+                    y += dip(scale, 6);
+                    self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_vl_hint));
+                    self.trimp_path_choices = .{ locale.tr(.trimp_server_path), locale.tr(.trimp_main_model_path), locale.tr(.trimp_mmproj_path) };
+                    self.add_combo(x0, &y, split, field_w, row_h, gap, .trimp_path_target, locale.tr(.trimp_path_target), &self.trimp_path_choices, self.trimp_path_target);
+                    const apply_w = dip(scale, 100);
+                    self.field = switch (self.trimp_path_target) {
+                        0 => .trimp_server_path,
+                        1 => .trimp_model_path,
+                        else => .trimp_mmproj_path,
+                    };
+                    self.field_rect = .{ .left = x0, .top = y, .right = x0 + pane_w - apply_w - gap, .bottom = y + row_h };
+                    self.add_button(x0 + pane_w - apply_w, &y, apply_w, row_h, gap, .field_apply, locale.tr(.trimp_apply_path));
+                    self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_server_auto));
+                    if (self.ocr_state == 1 or self.ocr_state == 4) {
                         y += dip(scale, 4);
                         self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .ocr_enabled, locale.tr(.enable_ocr_recognition_and_quick), cfg.ocr_enabled);
-                        if (!is_vl) self.add_choice(.checkbox, x0, &y, pane_w, row_h, gap, .ocr_table, locale.tr(.preserve_table_columns_automatically_tab), cfg.ocr_preserve_table);
                     }
                 } else {
                     // Keep upstream behavior for non-Trimp editions.
@@ -1327,7 +1322,7 @@ pub const PrefsUi = struct {
                 cfg.rec_hdr = idx == 1;
             },
             .ocr_model => cfg.ocr_accurate = idx != 0,
-            .ocr_engine => cfg.ocr_engine = if (std.mem.eql(u8, @import("features").edition, "portable_standard")) (if (idx == 0) 1 else 7) else @intCast(@min(idx, 6)),
+            .ocr_engine => cfg.ocr_engine = if (std.mem.eql(u8, @import("features").edition, "portable_standard")) 1 else @intCast(@min(idx, 6)),
             .trimp_path_target => self.trimp_path_target = @min(idx, 2),
             .ocr_language => cfg.ocr_language = @intCast(@min(idx, 8)),
             .rec_audio => cfg.rec_audio = @intCast(@min(idx, 3)),
