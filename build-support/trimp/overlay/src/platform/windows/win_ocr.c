@@ -204,7 +204,100 @@ static bool diagram_like_boxes(const offline_lines_t *lines, int width, int heig
 
 /* Add a stable format marker and normalize PaddleOCR-VL's HTML-like table
  * cell stream before the result reaches the native editor or clipboard. */
+static void normalize_diagram_json_response(win_ocr_job_t *job) {
+    if (!job || !job->text || !job->length) return;
+    const char *source = job->text;
+    size_t source_len = job->length;
+    static const char json_marker[] = "@@TRIMP_DIAGRAM_JSON@@";
+    const char *tag = strstr(source, json_marker);
+    if (tag) {
+        source_len -= (size_t)(tag + sizeof(json_marker) - 1 - source);
+        source = tag + sizeof(json_marker) - 1;
+    }
+
+    const size_t svg_capacity = 2u << 20;
+    char *svg = malloc(svg_capacity);
+    if (!svg) return;
+    const char *json = NULL;
+    size_t json_len = 0, svg_len = 0;
+
+    /* Accept a raw JSON object, a fenced JSON block, or a response with
+     * explanatory text around it. Balance both object/array delimiters while
+     * respecting quoted strings and escapes, then validate by rendering. */
+    for (size_t i = 0; i < source_len && !svg_len; ++i) {
+        if (source[i] != '{') continue;
+        size_t objects = 0, arrays = 0, end = i;
+        bool quoted = false, escaped = false, complete = false;
+        for (size_t j = i; j < source_len; ++j) {
+            const char ch = source[j];
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (ch == '\\') escaped = true;
+                else if (ch == '"') quoted = false;
+                continue;
+            }
+            if (ch == '"') quoted = true;
+            else if (ch == '{') ++objects;
+            else if (ch == '}') {
+                if (!objects) break;
+                --objects;
+            } else if (ch == '[') ++arrays;
+            else if (ch == ']') {
+                if (!arrays) break;
+                --arrays;
+            }
+            if (!objects && !arrays) {
+                end = j + 1;
+                complete = true;
+                break;
+            }
+        }
+        if (!complete || end <= i || end - i > (1u << 20)) continue;
+        size_t candidate_svg = snip_ocr_diagram_svg(source + i, end - i, svg, svg_capacity);
+        if (candidate_svg) {
+            json = source + i;
+            json_len = end - i;
+            svg_len = candidate_svg;
+        }
+    }
+
+    if (!json || !json_len || !svg_len) {
+        free(svg);
+        return;
+    }
+
+    static const char prefix[] =
+        "@@TRIMP_DIAGRAM_MD@@\n"
+        "Diagram structure recognized. Choose SVG to export the reconstructed visual.\n"
+        "@@TRIMP_DIAGRAM_JSON@@\n";
+    static const char svg_tag[] = "\n@@TRIMP_DIAGRAM_SVG@@\n";
+    if (sizeof(prefix) - 1 > SIZE_MAX - json_len - sizeof(svg_tag) - svg_len - 1) {
+        free(svg);
+        return;
+    }
+    size_t total = sizeof(prefix) - 1 + json_len + sizeof(svg_tag) - 1 + svg_len;
+    char *combined = malloc(total + 1);
+    if (!combined) {
+        free(svg);
+        return;
+    }
+    size_t at = 0;
+    memcpy(combined + at, prefix, sizeof(prefix) - 1); at += sizeof(prefix) - 1;
+    memcpy(combined + at, json, json_len); at += json_len;
+    memcpy(combined + at, svg_tag, sizeof(svg_tag) - 1); at += sizeof(svg_tag) - 1;
+    memcpy(combined + at, svg, svg_len); at += svg_len;
+    combined[at] = 0;
+    free(svg);
+    free(job->text);
+    job->text = combined;
+    job->length = at;
+}
+
 static void normalize_vl_output(win_ocr_job_t *job) {
+    if (job->requested_task == 3) {
+        normalize_diagram_json_response(job);
+        if (job->text && strstr(job->text, "@@TRIMP_DIAGRAM_SVG@@")) return;
+    }
     static const char diagram_md[] = "@@TRIMP_DIAGRAM_MD@@";
     static const char diagram_json[] = "@@TRIMP_DIAGRAM_JSON@@";
     static const char diagram_svg[] = "@@TRIMP_DIAGRAM_SVG@@";
@@ -718,6 +811,9 @@ void win_ocr_complete(win_context_t *win) {
     win->ocr_delivering = true;
     job->callback(ok ? job->text : "", job->length, ok, job->user_data);
     win->ocr_delivering = false;
+    if (job->notify && SUCCEEDED(job->status) && job->requested_task == 3 &&
+        (!job->text || !strstr(job->text, "@@TRIMP_DIAGRAM_SVG@@")))
+        win_ocr_notice(L"Diagram structure unavailable; result is text only", 6000);
     snip_core_command_notices(previous);
     if (job->notify && !ok && (!panel || FAILED(job->status))) {
         if (job->vl_attempted) {
