@@ -53,6 +53,7 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
         job->vl_attempted = true;
         job->vl_stage = TRIMP_VL_STAGE_SERVER;
         if (!win_trimp_vl_ensure_server()) return E_FAIL;
+        job->vl_stage = TRIMP_VL_STAGE_PNG;
     }
     WCHAR ip[54];
     const snip_umi_address_t *address = &job->options.umi_ocr_address;
@@ -86,6 +87,7 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
         snip_ocr_payload_ex(model, job->options.language, job->options.accurate, job->options.reserved, png, bytes, body, cap) :
         snip_ocr_payload(model, job->options.language, job->options.accurate, png, bytes, body, cap)) : 0;
     free(png);
+    if (local_vl) job->vl_stage = TRIMP_VL_STAGE_PAYLOAD;
     if (!length) {
         if (local_vl) job->vl_stage = TRIMP_VL_STAGE_PAYLOAD;
         free(body);
@@ -99,6 +101,7 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     HINTERNET connection = session ? WinHttpConnect(session, host, port, 0) : NULL;
     HINTERNET req = connection ? WinHttpOpenRequest(connection, L"POST", path, NULL, NULL, NULL,
                                                    (umi || local_vl) ? 0 : WINHTTP_FLAG_SECURE) : NULL;
+    if (local_vl) job->vl_stage = TRIMP_VL_STAGE_REQUEST;
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, status = 0, size = sizeof(status);
     bool ok = req && WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)) &&
               WinHttpSendRequest(req, headers, (DWORD)-1, body, (DWORD)length, (DWORD)length, 0) &&
@@ -120,6 +123,8 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
         if (status != 200) {
             if (local_vl) job->vl_stage = TRIMP_VL_STAGE_HTTP;
             ok = false;
+        } else if (local_vl) {
+            job->vl_stage = TRIMP_VL_STAGE_READ;
         }
     }
     SecureZeroMemory(headers, sizeof(headers));
