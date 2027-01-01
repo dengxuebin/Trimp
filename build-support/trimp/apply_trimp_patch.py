@@ -823,20 +823,53 @@ static void td_save_json(ocr_view_t *v){
     replace(root, "src/platform/windows/win_io.c",
             "    v->len = len;\n    memcpy(v->text, text, len);",
             "    v->len = payload_len;\n    v->export_kind = export_kind;\n    memcpy(v->text, payload, payload_len);\n    if (export_text && export_len) {\n        v->export_text = malloc(export_len + 1);\n        if (!v->export_text) { free(v); DestroyWindow(hwnd); return; }\n        memcpy(v->export_text, export_text, export_len);\n        v->export_text[export_len] = 0;\n        v->export_len = export_len;\n    }", 1)
-    replace(root, "src/platform/windows/win_io.c",
-            "        bool table = memchr(text, '\\t', len) != NULL;",
-            "        bool table = export_kind == 1 || memchr(payload, '\\t', payload_len) != NULL;", 1)
-    replace(root, "src/platform/windows/win_io.c",
-            "        }\n        int columns = ocr_edit(v, table, false);",
-            "        }\n        if (!CreateWindowExW(0, L\"BUTTON\", L\"Save\", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,\n                             0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)OCR_SAVE, win->instance, NULL)) {\n            DestroyWindow(hwnd);\n            return;\n        }\n        int columns = ocr_edit(v, table, false);", 1)
+    open_buttons_old = r'''        bool table = memchr(text, '\t', len) != NULL;
+        static const uint16_t labels[] = {WL_COPY, WL_TABLE, WL_MARKDOWN};
+        for (int i = 0; i < (table ? 3 : 1); i++) {
+            HWND button = CreateWindowExW(0, L"BUTTON", win_label(label, labels[i]), WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)(OCR_COPY + i), win->instance, NULL);
+            if (!button) {
+                DestroyWindow(hwnd);
+                return;
+            }
+        }
+        int columns = ocr_edit(v, table, false);
+        if (columns < 0) {
+            DestroyWindow(hwnd);
+            return;
+        }
+        width = max(least, min(ocr_px(v, 680), columns + ocr_px(v, 40)));'''
+    open_buttons_new = r'''        v->diagram = export_kind == 2 && td_parse_diagram(v);
+        bool table = export_kind == 1 || memchr(payload, '\t', payload_len) != NULL;
+        if (v->diagram) {
+            HWND svg = CreateWindowExW(0, L"BUTTON", L"Save SVG", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)OCR_SAVE, win->instance, NULL);
+            HWND json = CreateWindowExW(0, L"BUTTON", L"Save JSON", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)OCR_JSON, win->instance, NULL);
+            if (!svg || !json) { DestroyWindow(hwnd); return; }
+            width = ocr_px(v, 900);
+        } else {
+            static const uint16_t labels[] = {WL_COPY, WL_TABLE, WL_MARKDOWN};
+            for (int i = 0; i < (table ? 3 : 1); i++) {
+                HWND button = CreateWindowExW(0, L"BUTTON", win_label(label, labels[i]), WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                    0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)(OCR_COPY + i), win->instance, NULL);
+                if (!button) { DestroyWindow(hwnd); return; }
+            }
+            if (!CreateWindowExW(0, L"BUTTON", L"Save", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)OCR_SAVE, win->instance, NULL)) { DestroyWindow(hwnd); return; }
+            int columns = ocr_edit(v, table, false);
+            if (columns < 0) { DestroyWindow(hwnd); return; }
+            width = max(least, min(ocr_px(v, 680), columns + ocr_px(v, 40)));
+        }'''
+    replace(root, "src/platform/windows/win_io.c", open_buttons_old, open_buttons_new, 1)
     replace(root, "src/platform/windows/win_io.c",
             "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;",
-            "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;\n                case OCR_SAVE: ocr_save(v); return 0;", 1)
+            "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;\n                case OCR_SAVE: if (v->diagram) td_save_svg(v); else ocr_save(v); return 0;\n                case OCR_JSON: td_save_json(v); return 0;", 1)
     replace(root, "src/platform/windows/win_io.c",
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v);",
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v->export_text);\n            free(v);", 1)
 
-    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.3\n", encoding="ascii")
+    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.4\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 
