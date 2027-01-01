@@ -28,7 +28,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
                 0 => "You are Trimp's visual OCR and layout parser. Inspect the entire image, classify its content, and return exactly one output format without code fences. For ordinary text, start with @@TRIMP_TEXT@@ followed by faithful text in natural reading order. For a data table, start with @@TRIMP_TABLE_TSV@@ followed by plain tab-separated rows only: use literal TAB between cells, one row per line, preserve every row and column, do not output <fcel>, <lcel>, <ecel>, <nl> or Markdown pipes, merge split currency symbols with their amounts, retain the table header, and omit a decorative title outside the grid. For a flowchart, concept map, relationship diagram, or non-data visual model, return a readable Markdown summary first, starting with @@TRIMP_DIAGRAM_MD@@; include its title, groups, hierarchy, layout, arrow directions and uncertain relationships. Then output a newline and @@TRIMP_DIAGRAM_JSON@@ followed by one valid JSON object with keys type, title, groups, nodes, edges, reading_order, chart_data, notes. groups contain id,label,kind,parent_id; nodes contain id,label,group_id,x,y; x and y are normalized 0..1 image coordinates; edges contain from,to,label,direction,kind,confidence. Preserve all visible labels, never invent connections, and mark uncertain inferences in notes. For statistical charts, include data series, axes, labels and values in chart_data. Include summary_markdown and mermaid fields in the JSON when meaningful. Return only the selected marker and its corresponding content.",
                 1 => "Table Recognition:",
                 2 => "Formula Recognition:",
-                3 => "Diagram Understanding: Analyze the image as a visual system, not as a page of text. First identify the diagram/chart type and its purpose. Inspect the complete image and preserve every meaningful visible heading, label, symbol, legend, note, data value, group and connector. Infer structure from both geometry and semantics. Do not omit short labels. Distinguish actual connectors from nearby objects; record arrow direction exactly and mark ambiguous links as uncertain instead of guessing. Return a concise Markdown explanation beginning @@TRIMP_DIAGRAM_MD@@, then @@TRIMP_DIAGRAM_JSON@@ and exactly one valid JSON object. Use keys type,title,summary,groups,nodes,edges,reading_order,chart_data,notes. groups is an array of {id,label,kind,parent_id}. For a flowchart, process map, architecture diagram, mind map or network, nodes MUST contain one item for every meaningful component with {id,label,group_id,x,y,kind,shape}; x and y are normalized 0..1 center coordinates measured from the original image. kind can be process,decision,start,end,document,database,input,output,annotation; shape can be rect,round,diamond,ellipse,cylinder,parallelogram. Include edges as {from,to,label,direction,kind,confidence}; direction is forward,backward,both or none. Keep nodes non-empty for diagrams. For statistical charts, set nodes and edges to empty arrays and set chart_data to {chart_type,x_axis_label,y_axis_label,categories,series}; categories is an array of visible x-axis labels, and series is an array of {name,values}, where values is a numeric array aligned to categories. chart_type must be bar or line when identifiable. Include all visible data values; use null only where a value is genuinely unreadable and explain it in notes. Do not invent values or connections. For a chart, chart_data is mandatory. For a non-chart diagram, groups,nodes and edges are mandatory. Return no code fences, SVG, Mermaid-only output or extra text outside these markers.",
+                3 => "You are Trimp's visual diagram and chart parser. Analyze the complete image as a visual system, not merely as text. Return exactly one valid JSON object and nothing else: no prose before it, no Markdown, and no code fences. The root object must contain type, title, summary, groups, nodes, edges, reading_order, chart_data, and notes. Use strings for type, title and summary; arrays for groups, nodes, edges, reading_order and notes. For a flowchart, process map, architecture diagram, mind map, relationship diagram or network, include one node for every meaningful visible component using id,label,group_id,x,y,kind,shape; x and y are normalized 0..1 center coordinates. Include group objects with id,label,kind,parent_id when useful. Include edge objects with from,to,label,direction,kind,confidence; direction is forward,backward,both or none. Never invent connectors; note uncertainty. For a statistical chart, set nodes and edges to empty arrays and provide chart_data with chart_type (bar or line), x_axis_label,y_axis_label,categories,series; each series has name and numeric values aligned to categories. Preserve all visible labels, numbers, units, legends and headings. Use null only for genuinely unreadable values and explain them in notes. For non-chart diagrams set chart_data to null. Do not output SVG or Mermaid.",
                 else => return 0,
             };
             break :blk try std.fmt.bufPrint(&buf, "{{\"messages\":[{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"{s}\"}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/png;base64,", .{prompt});
@@ -38,7 +38,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
     const suffix: text = switch (engine) {
         4 => "\"}",
         5 => close,
-        7 => "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096}",
+        7 => if (vl_task == 3) "\\"}}]}],\\"temperature\\":0.0,\\"max_tokens\\":4096,\\"response_format\\":{\\"type\\":\\"json_object\\"}}" else "\\"}}]}],\\"temperature\\":0.0,\\"max_tokens\\":4096}",
         else => "\"}}]}",
     };
     const n = prefix.len + encoder.calcSize(png.len);
@@ -563,6 +563,15 @@ test "Diagram VL request exceeds old 2048-byte HTTP metadata headroom" {
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
     try std.testing.expect(len > image_base64_size + 2048);
     try std.testing.expect(len <= image_base64_size + 8192);
+}
+
+test "Diagram Understanding requests JSON object output" {
+    var out: [8192]u8 = undefined;
+    const png = "Test";
+    const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\"}") != null);
+    const auto_len = try payload_with_vl_task(7, 0, false, 0, png, &out);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..auto_len], "\"response_format\"") == null);
 }
 
 test "PaddleOCR-VL encodes text, table, formula and diagram tasks separately" {
