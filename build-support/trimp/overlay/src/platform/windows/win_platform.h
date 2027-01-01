@@ -316,6 +316,9 @@ bool win_ocr_model_ready(unsigned model);
 bool win_trimp_vl_ready(void);
 bool win_trimp_vl_ensure_server(void);
 DWORD win_trimp_vl_port(void);
+bool win_trimp_diagram_ready(void);
+bool win_trimp_diagram_ensure_server(void);
+DWORD win_trimp_diagram_port(void);
 bool win_ocr_offline(unsigned model, const uint32_t *pixels, int width, int height, win_ocr_line_t emit, void *ctx);
 bool win_long_capture_start(void *ctx, int32_t display_index, snip_rect_t region);
 typedef struct {
