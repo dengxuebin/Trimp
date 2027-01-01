@@ -94,6 +94,15 @@ def main() -> int:
         if not backup.exists(): shutil.copy2(win, backup)
         win.write_text(result, encoding="utf-8", newline="")
 
+    # Keep the OCR button label and the asynchronous progress notice consistent.
+    replace(
+        root,
+        "src/platform/windows/labels.tsv",
+        "Recognizing text…\t正在识别...\t正在辨識...\t読み取り中...\t인식 중...\tLecture du texte...\tText wird erkannt...\tLeyendo el texto...",
+        "Recognizing\t正在识别...\t正在辨識...\t読み取り中...\t인식 중...\tLecture du texte...\tText wird erkannt...\tLeyendo el texto...",
+        1,
+    )
+
     # Copy Trimp-only UI, config, and Windows GGUF OCR integration over the
     # pristine pinned sniplite source after its portable_standard branding patch.
     overlays = (
