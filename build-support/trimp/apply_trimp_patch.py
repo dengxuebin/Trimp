@@ -42,7 +42,7 @@ def main() -> int:
       ("build.zig", 'if (edition == .installer) "sniplite" else b.fmt("sniplite {s}", .{@tagName(edition)})', 'switch (edition) { .portable_standard => "Trimp", .installer => "sniplite", else => b.fmt("sniplite {s}", .{@tagName(edition)}) }', 1),
       ("src/version.zig", "pub const major = 2;", "pub const major = 0;", 1),
       ("src/version.zig", "pub const minor = 0;", "pub const minor = 3;", 1),
-      ("src/version.zig", "pub const patch = 0;", "pub const patch = 5;", 1),
+      ("src/version.zig", "pub const patch = 0;", "pub const patch = 6;", 1),
       ("src/version.zig", 'pub const number = if (patch == 0) std.fmt.comptimePrint("{d}.{d}", .{ major, minor }) else std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 'pub const number = std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 1),
       ("src/core/config.zig", 'pub const product = "sniplite " ++ version;', 'pub const product = "Trimp " ++ version;', 1),
       ("src/core/config.zig", "ocr_engine: u8 = 0,", "ocr_engine: u8 = 1,", 1),
@@ -447,7 +447,7 @@ static void ocr_save(ocr_view_t *v) {
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v);",
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v->export_text);\n            free(v->export_svg);\n            free(v);", 1)
 
-    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.5\n", encoding="ascii")
+    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.6\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 

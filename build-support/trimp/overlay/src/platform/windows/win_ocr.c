@@ -14,6 +14,9 @@ typedef struct win_ocr_job {
     int32_t width, height;
     bool table, notify;
     bool needs_vl;
+    bool vl_attempted;
+    uint8_t requested_engine, requested_task, vl_stage;
+    DWORD vl_http_status, vl_winhttp_error, vl_response_bytes;
     snip_ocr_options_t options;
     char *text;
     size_t length;
@@ -21,6 +24,17 @@ typedef struct win_ocr_job {
     HRESULT status;
     void *view;
 } win_ocr_job_t;
+
+enum {
+    TRIMP_VL_STAGE_NONE,
+    TRIMP_VL_STAGE_SERVER,
+    TRIMP_VL_STAGE_PNG,
+    TRIMP_VL_STAGE_PAYLOAD,
+    TRIMP_VL_STAGE_REQUEST,
+    TRIMP_VL_STAGE_HTTP,
+    TRIMP_VL_STAGE_READ,
+    TRIMP_VL_STAGE_REPLY
+};
 
 static HRESULT format_lines(win_ocr_job_t *job, char **texts, size_t *lens, snip_rect_t *rects,
                             UINT32 count, size_t total, bool table) {
@@ -542,7 +556,9 @@ static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
             job->text = small_text;
             job->length = small_length;
             job->options = small_options;
-            job->status = small_status;
+            /* Preserve a useful Small result, but never hide a VL failure
+             * behind S_FALSE when the original Small result was empty. */
+            job->status = small_length ? small_status : vl_status;
         }
     }
     InterlockedExchange(&job->done, 1);
@@ -623,8 +639,10 @@ bool win_ocr_recognize_async(void *ctx,
     job->notify = snip_core_notices_enabled();
     if (job->notify) win_notice_anchor();
     job->options = snip_core_ocr_options();
+    job->requested_engine = job->options.engine;
+    job->requested_task = job->options.reserved;
     /* Explicit table/formula/diagram modes bypass Small; mode 0 remains Small-first. */
-    if (job->options.engine == SNIP_OCR_SMALL && job->options.reserved > 0 && job->options.reserved <= 3)
+    if (job->options.reserved > 0 && job->options.reserved <= 3)
         job->options.engine = SNIP_OCR_TRIMP_VL;
     if (!win_ocr_model_ready(job->options.engine)) {
         win_label_t text;
@@ -679,14 +697,38 @@ void win_ocr_complete(win_context_t *win) {
     win->ocr_delivering = false;
     snip_core_command_notices(previous);
     if (job->notify && !ok && (!panel || FAILED(job->status))) {
-        win_label_t text;
-        unsigned engine = job->options.engine;
-        unsigned message = !FAILED(job->status) ? WL_NO_TEXT_WAS_RECOGNIZED :
-                           engine == SNIP_OCR_SYSTEM ? WL_CHECK_THE_OCR_LANGUAGE_PACK :
-                           engine == SNIP_OCR_UMI ? WL_CHECK_THE_UMI_OCR_SERVICE :
-                           engine >= SNIP_OCR_SPACE && engine != SNIP_OCR_TRIMP_VL ? WL_CHECK_THE_OCR_SERVICE_AND_API_KEY :
-                           WL_OCR_FAILED_CHECK_THE_OCR_FILES;
-        win_ocr_notice(win_label(text, message), 2200);
+        if (job->vl_attempted) {
+            WCHAR message[192];
+            const WCHAR *stage = L"unknown";
+            switch (job->vl_stage) {
+                case TRIMP_VL_STAGE_SERVER: stage = L"server/model startup"; break;
+                case TRIMP_VL_STAGE_PNG: stage = L"image encoding"; break;
+                case TRIMP_VL_STAGE_PAYLOAD: stage = L"request payload"; break;
+                case TRIMP_VL_STAGE_REQUEST: stage = L"HTTP transport"; break;
+                case TRIMP_VL_STAGE_HTTP: stage = L"HTTP response"; break;
+                case TRIMP_VL_STAGE_READ: stage = L"response read"; break;
+                case TRIMP_VL_STAGE_REPLY: stage = L"response JSON/content"; break;
+                default: stage = L"unknown";
+            }
+            wsprintfW(message,
+                L"PaddleOCR-VL failed: %s | engine=%u task=%u HTTP=%lu WinHTTP=%lu body=%luB",
+                stage, (unsigned)job->requested_engine, (unsigned)job->requested_task,
+                job->vl_http_status, job->vl_winhttp_error, job->vl_response_bytes);
+            win_ocr_notice(message, 6000);
+        } else if (!FAILED(job->status)) {
+            WCHAR message[160];
+            wsprintfW(message, L"No text: engine=%u task=%u (VL not entered)",
+                      (unsigned)job->requested_engine, (unsigned)job->requested_task);
+            win_ocr_notice(message, 6000);
+        } else {
+            win_label_t text;
+            unsigned engine = job->options.engine;
+            unsigned message = engine == SNIP_OCR_SYSTEM ? WL_CHECK_THE_OCR_LANGUAGE_PACK :
+                               engine == SNIP_OCR_UMI ? WL_CHECK_THE_UMI_OCR_SERVICE :
+                               engine >= SNIP_OCR_SPACE && engine != SNIP_OCR_TRIMP_VL ? WL_CHECK_THE_OCR_SERVICE_AND_API_KEY :
+                               WL_OCR_FAILED_CHECK_THE_OCR_FILES;
+            win_ocr_notice(win_label(text, message), 2200);
+        }
     }
     free(job->text);
     free(job);
