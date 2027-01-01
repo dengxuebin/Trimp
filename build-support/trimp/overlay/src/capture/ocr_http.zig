@@ -323,6 +323,40 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
         }
     }
 
+    if (diagram_field(root, "groups")) |raw_groups| {
+        if (raw_groups == .array) {
+            for (raw_groups.array.items) |group| {
+                const group_id = diagram_string(diagram_field(group, "id"), "");
+                var min_x: i32 = 1280;
+                var min_y: i32 = 800;
+                var max_x: i32 = 0;
+                var max_y: i32 = 0;
+                var found = false;
+                for (nodes, 0..) |node, index| {
+                    if (!std.mem.eql(u8, diagram_string(diagram_field(node, "group_id"), ""), group_id)) continue;
+                    const point = diagram_point(node, index, nodes.len);
+                    min_x = @min(min_x, point.x);
+                    min_y = @min(min_y, point.y);
+                    max_x = @max(max_x, point.x);
+                    max_y = @max(max_y, point.y);
+                    found = true;
+                }
+                if (found) {
+                    const gx = @max(12, min_x - 112);
+                    const gy = @max(82, min_y - 62);
+                    const gw = @min(1256 - gx, max_x - min_x + 224);
+                    const gh = @min(690 - gy, max_y - min_y + 124);
+                    try diagram_append(&out, allocator,
+                        "<rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\" rx=\"18\" fill=\"#f8fafc\" stroke=\"#b8c5d4\" stroke-width=\"1.5\" stroke-dasharray=\"6 5\"/>" ++
+                        "<text x=\"{d}\" y=\"{d}\" font-family=\"Arial, sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#52647a\">",
+                        .{ gx, gy, gw, gh, gx + 12, gy + 21 });
+                    try diagram_escape(&out, allocator, diagram_string(diagram_field(group, "label"), ""));
+                    try out.appendSlice(allocator, "</text>");
+                }
+            }
+        }
+    }
+
     if (diagram_field(root, "edges")) |raw_edges| {
         if (raw_edges == .array) {
             for (raw_edges.array.items) |edge| {
@@ -362,10 +396,25 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
         const point = diagram_point(node, index, nodes.len);
         const label = diagram_string(diagram_field(node, "label"), diagram_string(diagram_field(node, "id"), "Node"));
         const kind = diagram_string(diagram_field(node, "kind"), "process");
-        if (std.ascii.eqlIgnoreCase(kind, "decision")) {
+        const shape = diagram_string(diagram_field(node, "shape"), kind);
+        if (std.ascii.eqlIgnoreCase(shape, "decision") or std.ascii.eqlIgnoreCase(shape, "diamond")) {
             try diagram_append(&out, allocator,
                 "<polygon points=\"{d},{d} {d},{d} {d},{d} {d},{d}\" fill=\"#fff7ed\" stroke=\"#c66a22\" stroke-width=\"2\"/>",
                 .{ point.x, point.y - 42, point.x + 102, point.y, point.x, point.y + 42, point.x - 102, point.y });
+        } else if (std.ascii.eqlIgnoreCase(shape, "start") or std.ascii.eqlIgnoreCase(shape, "end") or std.ascii.eqlIgnoreCase(shape, "ellipse")) {
+            try diagram_append(&out, allocator,
+                "<ellipse cx=\"{d}\" cy=\"{d}\" rx=\"92\" ry=\"38\" fill=\"#ecfdf5\" stroke=\"#21836b\" stroke-width=\"2\"/>",
+                .{ point.x, point.y });
+        } else if (std.ascii.eqlIgnoreCase(shape, "parallelogram")) {
+            try diagram_append(&out, allocator,
+                "<polygon points=\"{d},{d} {d},{d} {d},{d} {d},{d}\" fill=\"#f0f9ff\" stroke=\"#2876a8\" stroke-width=\"2\"/>",
+                .{ point.x - 78, point.y - 38, point.x + 92, point.y - 38, point.x + 78, point.y + 38, point.x - 92, point.y + 38 });
+        } else if (std.ascii.eqlIgnoreCase(shape, "database") or std.ascii.eqlIgnoreCase(shape, "cylinder")) {
+            try diagram_append(&out, allocator,
+                "<path d=\"M {d} {d} C {d} {d} {d} {d} {d} {d} L {d} {d} C {d} {d} {d} {d} {d} {d} Z M {d} {d} C {d} {d} {d} {d} {d} {d}\" fill=\"#f5f3ff\" stroke=\"#7654a5\" stroke-width=\"2\"/>",
+                .{ point.x - 88, point.y - 28, point.x - 88, point.y - 48, point.x + 88, point.y - 48, point.x + 88, point.y - 28,
+                   point.x + 88, point.y + 28, point.x + 88, point.y + 48, point.x - 88, point.y + 48, point.x - 88, point.y + 28,
+                   point.x - 88, point.y - 28, point.x - 88, point.y - 8, point.x + 88, point.y - 8, point.x + 88, point.y - 28 });
         } else {
             try diagram_append(&out, allocator,
                 "<rect x=\"{d}\" y=\"{d}\" width=\"184\" height=\"76\" rx=\"12\" fill=\"#edf4ff\" stroke=\"#416b9a\" stroke-width=\"2\"/>",
