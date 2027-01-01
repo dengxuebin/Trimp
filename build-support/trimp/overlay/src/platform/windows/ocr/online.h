@@ -103,7 +103,7 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     HINTERNET session = WinHttpOpen(L"Trimp", (umi || local_vl) ? WINHTTP_ACCESS_TYPE_NO_PROXY :
                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
     uint8_t transport_step = session ? TRIMP_VL_TRANSPORT_NONE : TRIMP_VL_TRANSPORT_SESSION;
-    if (session && !WinHttpSetTimeouts(session, 5000, 5000, 15000, local_vl ? 180000 : 30000))
+    if (session && !WinHttpSetTimeouts(session, 5000, 5000, 15000, local_vl ? 180000 : 30000) && local_vl)
         transport_step = TRIMP_VL_TRANSPORT_TIMEOUTS;
     INTERNET_PORT port = umi ? address->port : local_vl ? (INTERNET_PORT)win_trimp_vl_port() : INTERNET_DEFAULT_HTTPS_PORT;
     HINTERNET connection = NULL;
