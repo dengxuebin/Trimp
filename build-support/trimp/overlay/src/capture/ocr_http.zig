@@ -177,10 +177,10 @@ fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptim
         try out.appendSlice(allocator, format[format_pos..marker]);
         if (marker == format.len) break;
 
-        var close = marker + 1;
-        while (close < format.len and format[close] != '}') : (close += 1) {}
-        if (close == format.len) return error.InvalidDiagramFormat;
-        const specifier = format[marker + 1 .. close];
+        var end_marker = marker + 1;
+        while (end_marker < format.len and format[end_marker] != '}') : (end_marker += 1) {}
+        if (end_marker == format.len) return error.InvalidDiagramFormat;
+        const specifier = format[marker + 1 .. end_marker];
         var emitted = false;
         inline for (args, 0..) |argument, index| {
             if (argument_index == index) {
@@ -196,7 +196,7 @@ fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptim
         }
         if (!emitted) return error.DiagramFormatArgumentMismatch;
         argument_index += 1;
-        format_pos = close + 1;
+        format_pos = end_marker + 1;
     }
     if (argument_index != std.meta.fields(@TypeOf(args)).len) return error.DiagramFormatArgumentMismatch;
 }
