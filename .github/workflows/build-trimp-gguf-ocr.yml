@@ -46,7 +46,7 @@ jobs:
       - name: Audit Small-first automatic routing sources
         shell: pwsh
         run: |
-          python -c "from pathlib import Path; root=Path('build-support/trimp/overlay'); checks={'src/platform/windows/win_ocr.c':['table_like_boxes','text_has_math_structure','SNIP_OCR_TRIMP_VL','small_text'],'src/capture/ocr_http.zig':['Document Recognition:','mathematical or scientific expressions as LaTeX'],'src/core/config.zig':['ocr_engine: u8 = 1'],'src/main.zig':['.reserved = 0,'],'src/ui/views/preferences.zig':['Trimp is an automatic pipeline']}; missing=[f'{p}: {token}' for p,tokens in checks.items() for token in tokens if token not in (root/p).read_text(encoding='utf-8')]; print('Checked automatic OCR fallback sources'); assert not missing, 'Missing auto OCR features: '+repr(missing)"
+          python -c "from pathlib import Path; root=Path('build-support/trimp/overlay'); checks={'src/platform/windows/win_ocr.c':['table_like_boxes','text_has_math_structure','SNIP_OCR_TRIMP_VL','small_text'],'src/capture/ocr_http.zig':['Document Recognition:','Output tables as Markdown and formulas as LaTeX'],'src/core/config.zig':['ocr_engine: u8 = 1'],'src/main.zig':['.reserved = 0,'],'src/ui/views/preferences.zig':['Trimp is an automatic pipeline']}; missing=[f'{p}: {token}' for p,tokens in checks.items() for token in tokens if token not in (root/p).read_text(encoding='utf-8')]; print('Checked automatic OCR fallback sources'); assert not missing, 'Missing auto OCR features: '+repr(missing)"
           if ($LASTEXITCODE -ne 0) { throw "Trimp automatic OCR source audit failed" }
 
       - name: Apply Trimp 0.3.0 portable_standard patch
