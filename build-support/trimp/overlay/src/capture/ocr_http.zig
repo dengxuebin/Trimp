@@ -156,18 +156,6 @@ fn diagram_append_integer(out: *std.ArrayList(u8), allocator: std.mem.Allocator,
     try out.appendSlice(allocator, buffer[cursor..]);
 }
 
-fn diagram_append_string(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: anytype) !void {
-    const info = @typeInfo(@TypeOf(value));
-    switch (info) {
-        .pointer => |pointer| {
-            if (pointer.size != .slice or pointer.child != u8)
-                @compileError("diagram SVG string formatter accepts only byte slices");
-            try out.appendSlice(allocator, value);
-        },
-        else => @compileError("diagram SVG string formatter accepts only byte slices"),
-    }
-}
-
 fn diagram_append_value(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: anytype) !void {
     switch (@typeInfo(@TypeOf(value))) {
         .int => try diagram_append_integer(out, allocator, value),
@@ -206,7 +194,7 @@ fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptim
         argument_index += 1;
         format_pos = end_marker + 1;
     }
-    if (argument_index != std.meta.fields(@TypeOf(args)).len) return error.DiagramFormatArgumentMismatch;
+    if (argument_index != @typeInfo(@TypeOf(args)).@"struct".fields.len) return error.DiagramFormatArgumentMismatch;
 }
 
 fn diagram_escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, source: []const u8) !void {
