@@ -38,7 +38,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
     const suffix: text = switch (engine) {
         4 => "\"}",
         5 => close,
-        7 => if (vl_task == 3) "\\"}}]}],\\"temperature\\":0.0,\\"max_tokens\\":4096,\\"response_format\\":{\\"type\\":\\"json_object\\"}}" else "\\"}}]}],\\"temperature\\":0.0,\\"max_tokens\\":4096}",
+        7 => if (vl_task == 3) "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096,\"response_format\":{\"type\":\"json_object\"}}" else "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096}",
         else => "\"}}]}",
     };
     const n = prefix.len + encoder.calcSize(png.len);
