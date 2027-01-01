@@ -94,21 +94,42 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
         SecureZeroMemory(headers, sizeof(headers));
         return E_FAIL;
     }
+    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, status = 0, size = sizeof(status);
+    if (local_vl) {
+        job->vl_stage = TRIMP_VL_STAGE_REQUEST;
+        job->vl_transport_step = TRIMP_VL_TRANSPORT_NONE;
+        job->vl_winhttp_error = 0;
+    }
     HINTERNET session = WinHttpOpen(L"Trimp", (umi || local_vl) ? WINHTTP_ACCESS_TYPE_NO_PROXY :
                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
-    if (session) WinHttpSetTimeouts(session, 5000, 5000, 15000, local_vl ? 180000 : 30000);
+    uint8_t transport_step = session ? TRIMP_VL_TRANSPORT_NONE : TRIMP_VL_TRANSPORT_SESSION;
+    if (session && !WinHttpSetTimeouts(session, 5000, 5000, 15000, local_vl ? 180000 : 30000))
+        transport_step = TRIMP_VL_TRANSPORT_TIMEOUTS;
     INTERNET_PORT port = umi ? address->port : local_vl ? (INTERNET_PORT)win_trimp_vl_port() : INTERNET_DEFAULT_HTTPS_PORT;
-    HINTERNET connection = session ? WinHttpConnect(session, host, port, 0) : NULL;
-    HINTERNET req = connection ? WinHttpOpenRequest(connection, L"POST", path, NULL, NULL, NULL,
-                                                   (umi || local_vl) ? 0 : WINHTTP_FLAG_SECURE) : NULL;
-    if (local_vl) job->vl_stage = TRIMP_VL_STAGE_REQUEST;
-    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, status = 0, size = sizeof(status);
-    bool ok = req && WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)) &&
-              WinHttpSendRequest(req, headers, (DWORD)-1, body, (DWORD)length, (DWORD)length, 0) &&
-              WinHttpReceiveResponse(req, NULL);
+    HINTERNET connection = NULL;
+    if (transport_step == TRIMP_VL_TRANSPORT_NONE) {
+        connection = WinHttpConnect(session, host, port, 0);
+        if (!connection) transport_step = TRIMP_VL_TRANSPORT_CONNECT;
+    }
+    HINTERNET req = NULL;
+    if (transport_step == TRIMP_VL_TRANSPORT_NONE) {
+        req = WinHttpOpenRequest(connection, L"POST", path, NULL, NULL, NULL,
+                                 (umi || local_vl) ? 0 : WINHTTP_FLAG_SECURE);
+        if (!req) transport_step = TRIMP_VL_TRANSPORT_OPEN_REQUEST;
+    }
+    if (transport_step == TRIMP_VL_TRANSPORT_NONE &&
+        !WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)))
+        transport_step = TRIMP_VL_TRANSPORT_OPTIONS;
+    if (transport_step == TRIMP_VL_TRANSPORT_NONE &&
+        !WinHttpSendRequest(req, headers, (DWORD)-1, body, (DWORD)length, (DWORD)length, 0))
+        transport_step = TRIMP_VL_TRANSPORT_SEND;
+    if (transport_step == TRIMP_VL_TRANSPORT_NONE && !WinHttpReceiveResponse(req, NULL))
+        transport_step = TRIMP_VL_TRANSPORT_RECEIVE;
+    bool ok = transport_step == TRIMP_VL_TRANSPORT_NONE;
     if (!ok) {
         if (local_vl) {
             job->vl_stage = TRIMP_VL_STAGE_REQUEST;
+            job->vl_transport_step = transport_step;
             job->vl_winhttp_error = GetLastError();
         }
     } else if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
