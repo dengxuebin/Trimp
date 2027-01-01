@@ -121,10 +121,84 @@ fn diagram_number(value: ?std.json.Value) ?f64 {
     };
 }
 
+fn diagram_append_integer(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: anytype) !void {
+    const info = @typeInfo(@TypeOf(value));
+    const signed = switch (info) {
+        .int => |integer| integer.signedness == .signed,
+        else => @compileError("diagram SVG integer formatter accepts only integers"),
+    };
+    var negative = false;
+    var magnitude: u64 = 0;
+    if (signed) {
+        const number: i64 = @intCast(value);
+        if (number < 0) {
+            negative = true;
+            magnitude = @as(u64, @intCast(-(number + 1))) + 1;
+        } else {
+            magnitude = @intCast(number);
+        }
+    } else {
+        magnitude = @intCast(value);
+    }
+    if (negative) try out.append(allocator, '-');
+    var buffer: [20]u8 = undefined;
+    var cursor: usize = buffer.len;
+    while (magnitude != 0) {
+        const digit: u8 = @intCast(magnitude % 10);
+        cursor -= 1;
+        buffer[cursor] = '0' + digit;
+        magnitude /= 10;
+    }
+    if (cursor == buffer.len) {
+        cursor -= 1;
+        buffer[cursor] = '0';
+    }
+    try out.appendSlice(allocator, buffer[cursor..]);
+}
+
+fn diagram_append_string(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: anytype) !void {
+    const info = @typeInfo(@TypeOf(value));
+    switch (info) {
+        .pointer => |pointer| {
+            if (pointer.size != .slice or pointer.child != u8)
+                @compileError("diagram SVG string formatter accepts only byte slices");
+            try out.appendSlice(allocator, value);
+        },
+        else => @compileError("diagram SVG string formatter accepts only byte slices"),
+    }
+}
+
 fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptime format: []const u8, args: anytype) !void {
-    const rendered = try std.fmt.allocPrint(allocator, format, args);
-    defer allocator.free(rendered);
-    try out.appendSlice(allocator, rendered);
+    var format_pos: usize = 0;
+    var argument_index: usize = 0;
+    while (format_pos < format.len) {
+        var marker = format_pos;
+        while (marker < format.len and format[marker] != '{') : (marker += 1) {}
+        try out.appendSlice(allocator, format[format_pos..marker]);
+        if (marker == format.len) break;
+
+        var close = marker + 1;
+        while (close < format.len and format[close] != '}') : (close += 1) {}
+        if (close == format.len) return error.InvalidDiagramFormat;
+        const specifier = format[marker + 1 .. close];
+        var emitted = false;
+        inline for (args, 0..) |argument, index| {
+            if (argument_index == index) {
+                if (std.mem.eql(u8, specifier, "d")) {
+                    try diagram_append_integer(out, allocator, argument);
+                } else if (std.mem.eql(u8, specifier, "s")) {
+                    try diagram_append_string(out, allocator, argument);
+                } else {
+                    return error.InvalidDiagramFormat;
+                }
+                emitted = true;
+            }
+        }
+        if (!emitted) return error.DiagramFormatArgumentMismatch;
+        argument_index += 1;
+        format_pos = close + 1;
+    }
+    if (argument_index != args.len) return error.DiagramFormatArgumentMismatch;
 }
 
 fn diagram_escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, source: []const u8) !void {
