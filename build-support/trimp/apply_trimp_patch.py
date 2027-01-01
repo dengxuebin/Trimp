@@ -723,6 +723,7 @@ static void td_save_json(ocr_view_t *v){
     else if(CommDlgExtendedError())MessageBeep(MB_ICONWARNING);
 }
 '''
+    replace(root, "src/platform/windows/win_io.c", ocr_copy_old, ocr_copy_old + "\n" + ocr_save_impl, 1)
     replace(root, "src/platform/windows/win_io.c", "static int ocr_tabs(ocr_view_t *v, const wchar_t *text) {",
             diagram_view_impl + "\nstatic int ocr_tabs(ocr_view_t *v, const wchar_t *text) {", 1)
     replace(root, "src/platform/windows/win_io.c", "#include <stdio.h>", "#include <stdio.h>\n#include <stdarg.h>\n#include <math.h>", 1)
