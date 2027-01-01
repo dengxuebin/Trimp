@@ -109,7 +109,6 @@ def main() -> int:
         "src/platform/windows/win_platform.h",
         "src/platform/windows/win_offline.c",
         "src/platform/windows/win_ocr.c",
-        "src/platform/windows/win_io.c",
         "src/platform/windows/ocr/online.h",
         "src/platform/windows/win_preferences.c",
     )
@@ -394,7 +393,7 @@ static void ocr_save(ocr_view_t *v) {
     replace(root, "src/platform/windows/win_io.c", ocr_open_prefix_old, ocr_open_prefix_new, 1)
     replace(root, "src/platform/windows/win_io.c",
             "    v->len = len;\n    memcpy(v->text, text, len);",
-            "    v->len = payload_len;\n    v->export_kind = export_kind;\n    memcpy(v->text, payload, payload_len);\n    if (export_text && export_len) {\n        v->export_text = malloc(export_len + 1);\n        if (!v->export_text) { DestroyWindow(hwnd); return; }\n        memcpy(v->export_text, export_text, export_len);\n        v->export_text[export_len] = 0;\n        v->export_len = export_len;\n    }", 1)
+            "    v->len = payload_len;\n    v->export_kind = export_kind;\n    memcpy(v->text, payload, payload_len);\n    if (export_text && export_len) {\n        v->export_text = malloc(export_len + 1);\n        if (!v->export_text) { free(v); DestroyWindow(hwnd); return; }\n        memcpy(v->export_text, export_text, export_len);\n        v->export_text[export_len] = 0;\n        v->export_len = export_len;\n    }", 1)
     replace(root, "src/platform/windows/win_io.c",
             "        bool table = memchr(text, '\\t', len) != NULL;",
             "        bool table = export_kind == 1 || memchr(payload, '\\t', payload_len) != NULL;", 1)
