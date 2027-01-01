@@ -728,7 +728,10 @@ void win_ocr_complete(win_context_t *win) {
                 else
                     wsprintfW(message, L"VL %s failed", step);
             } else if (job->vl_http_status) {
-                wsprintfW(message, L"VL HTTP %lu", job->vl_http_status);
+                if (job->vl_error_saved)
+                    wsprintfW(message, L"VL HTTP %lu; see %%TEMP%%\\Trimp-PaddleOCR-VL-error.txt", job->vl_http_status);
+                else
+                    wsprintfW(message, L"VL HTTP %lu; error log unavailable", job->vl_http_status);
             } else {
                 const WCHAR *stage = L"unknown";
                 switch (job->vl_stage) {
