@@ -870,6 +870,15 @@ static void td_save_json(ocr_view_t *v){
             width = max(least, min(ocr_px(v, 680), columns + ocr_px(v, 40)));
         }'''
     replace(root, "src/platform/windows/win_io.c", open_buttons_old, open_buttons_new, 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "        int height = max(ocr_px(v, 220), box.bottom - box.top);",
+            "        int height = max(v->diagram ? ocr_px(v, 500) : ocr_px(v, 220), box.bottom - box.top);", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "        ShowWindow(hwnd, SW_SHOW);",
+            "        if (v->diagram) SetWindowPos(hwnd, NULL, 0, 0, width, ocr_px(v, 640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);\\n        ShowWindow(hwnd, SW_SHOW);", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "        SetFocus(v->edit);",
+            "        if (v->edit) SetFocus(v->edit);", 1)
     replace(root, "src/platform/windows/win_io.c", "        ShowWindow(hwnd, SW_SHOW);", "        if (v->diagram) SetWindowPos(hwnd, NULL, 0, 0, width, ocr_px(v, 640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);\\n        ShowWindow(hwnd, SW_SHOW);", 1)
     replace(root, "src/platform/windows/win_io.c", "        SetFocus(v->edit);", "        if (v->edit) SetFocus(v->edit);", 1)
     replace(root, "src/platform/windows/win_io.c",
