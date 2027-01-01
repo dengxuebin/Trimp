@@ -894,7 +894,8 @@ static void td_save_json(ocr_view_t *v){
     replace(root, "src/platform/windows/win_io.c",
             "    for (int i = 0; i < ARRAYSIZE(spots); ++i)",
             "    for (size_t i = 0; i < ARRAYSIZE(spots); ++i)", 1)
-\n    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.4\n", encoding="ascii")
+
+    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.4\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 
