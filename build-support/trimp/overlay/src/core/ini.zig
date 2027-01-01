@@ -93,6 +93,8 @@ const Key = enum(u8) {
     trimp_llama_server,
     trimp_vl_model,
     trimp_vl_mmproj,
+    trimp_diagram_model,
+    trimp_diagram_mmproj,
     hotkey_priority,
     block_fullscreen,
     tool_shape,
@@ -228,7 +230,7 @@ fn available(id: usize) bool {
     const key: Key = @fromBackingInt(@intCast(id));
     return switch (key) {
         .rec_dir, .rec_previous, .rec_format, .rec_hdr, .rec_fps, .rec_quality, .rec_kbps, .rec_countdown, .rec_border, .rec_cursor, .rec_audio, .rec_click_fx, .rec_toolbar, .rec_include_toolbar => features.record,
-        .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table, .trimp_vl_task, .trimp_llama_server, .trimp_vl_model, .trimp_vl_mmproj => features.ocr,
+        .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table, .trimp_vl_task, .trimp_llama_server, .trimp_vl_model, .trimp_vl_mmproj, .trimp_diagram_model, .trimp_diagram_mmproj => features.ocr,
         .mcp_enabled => features.mcp,
         .auto_update => features.update,
         else => true,
@@ -271,11 +273,14 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
         }
         return;
     }
-    if (key == .trimp_llama_server or key == .trimp_vl_model or key == .trimp_vl_mmproj) {
+    if (key == .trimp_llama_server or key == .trimp_vl_model or key == .trimp_vl_mmproj or
+        key == .trimp_diagram_model or key == .trimp_diagram_mmproj) {
         const dest = switch (key) {
             .trimp_llama_server => &cfg.trimp_llama_server,
             .trimp_vl_model => &cfg.trimp_vl_model,
-            else => &cfg.trimp_vl_mmproj,
+            .trimp_vl_mmproj => &cfg.trimp_vl_mmproj,
+            .trimp_diagram_model => &cfg.trimp_diagram_model,
+            else => &cfg.trimp_diagram_mmproj,
         };
         _ = Config.set_text(dest, value);
         return;
@@ -411,6 +416,8 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .trimp_llama_server => std.mem.sliceTo(&cfg.trimp_llama_server, 0),
         .trimp_vl_model => std.mem.sliceTo(&cfg.trimp_vl_model, 0),
         .trimp_vl_mmproj => std.mem.sliceTo(&cfg.trimp_vl_mmproj, 0),
+        .trimp_diagram_model => std.mem.sliceTo(&cfg.trimp_diagram_model, 0),
+        .trimp_diagram_mmproj => std.mem.sliceTo(&cfg.trimp_diagram_mmproj, 0),
         .ocr_language => languages[cfg.ocr_language],
         .detect => detects[@intCast(@backingInt(cfg.detect_mode))],
         .capture => if (cfg.capture_gdi) "gdi" else "dxgi",
