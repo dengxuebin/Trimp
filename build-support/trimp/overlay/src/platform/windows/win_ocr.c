@@ -396,6 +396,82 @@ bool win_trimp_vl_ready(void) {
            trimp_vl_file(snip_core_trimp_ocr_path(2));
 }
 
+bool win_trimp_diagram_ready(void) {
+    return trimp_vl_file(snip_core_trimp_ocr_path(0)) &&
+           trimp_vl_file(snip_core_trimp_ocr_path(3)) &&
+           trimp_vl_file(snip_core_trimp_ocr_path(4));
+}
+
+DWORD win_trimp_diagram_port(void) {
+    return 11889;
+}
+
+static bool trimp_diagram_health(void) {
+    HINTERNET session = WinHttpOpen(L"Trimp Diagram", WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0);
+    if (!session) return false;
+    WinHttpSetTimeouts(session, 1000, 1000, 1500, 1500);
+    HINTERNET connection = WinHttpConnect(session, L"127.0.0.1", (INTERNET_PORT)win_trimp_diagram_port(), 0);
+    HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", L"/health", NULL, NULL, NULL, 0) : NULL;
+    DWORD status = 0, size = sizeof(status);
+    bool ok = request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+              WinHttpReceiveResponse(request, NULL) &&
+              WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                  NULL, &status, &size, NULL) && status == 200;
+    if (request) WinHttpCloseHandle(request);
+    if (connection) WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return ok;
+}
+
+static HANDLE trimp_diagram_process;
+
+bool win_trimp_diagram_ensure_server(void) {
+    if (!win_trimp_diagram_ready()) return false;
+    if (trimp_diagram_health()) return true;
+    if (trimp_diagram_process) {
+        DWORD code = 0;
+        if (!GetExitCodeProcess(trimp_diagram_process, &code) || code != STILL_ACTIVE) {
+            CloseHandle(trimp_diagram_process);
+            trimp_diagram_process = NULL;
+        }
+    }
+    if (!trimp_diagram_process) {
+        wchar_t server[2048], model[2048], mmproj[2048];
+        if (!win_wide(snip_core_trimp_ocr_path(0), server, ARRAYSIZE(server)) ||
+            !win_wide(snip_core_trimp_ocr_path(3), model, ARRAYSIZE(model)) ||
+            !win_wide(snip_core_trimp_ocr_path(4), mmproj, ARRAYSIZE(mmproj))) return false;
+        wchar_t command[8192];
+        int written = _snwprintf(command, ARRAYSIZE(command) - 1,
+            L"\"%s\" --model \"%s\" --mmproj \"%s\" --host 127.0.0.1 --port %u --ctx-size 16384 --n-gpu-layers 99 --temp 0 --jinja --threads 8",
+            server, model, mmproj, win_trimp_diagram_port());
+        if (written < 0 || (size_t)written >= ARRAYSIZE(command) - 1) return false;
+        command[written] = 0;
+        wchar_t cwd[2048];
+        lstrcpynW(cwd, server, ARRAYSIZE(cwd));
+        wchar_t *slash = wcsrchr(cwd, L'\\');
+        if (!slash) return false;
+        *slash = 0;
+        STARTUPINFOW si = { .cb = sizeof(si) };
+        PROCESS_INFORMATION pi = {0};
+        if (!CreateProcessW(server, command, NULL, NULL, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                            NULL, cwd, &si, &pi)) return false;
+        CloseHandle(pi.hThread);
+        trimp_diagram_process = pi.hProcess;
+    }
+    for (unsigned i = 0; i < 360; ++i) {
+        if (trimp_diagram_health()) return true;
+        DWORD code = 0;
+        if (!GetExitCodeProcess(trimp_diagram_process, &code) || code != STILL_ACTIVE) {
+            CloseHandle(trimp_diagram_process);
+            trimp_diagram_process = NULL;
+            return false;
+        }
+        Sleep(500);
+    }
+    return false;
+}
+
 static bool trimp_vl_health(void) {
     HINTERNET session = WinHttpOpen(L"Trimp", WINHTTP_ACCESS_TYPE_NO_PROXY, NULL, NULL, 0);
     if (!session) return false;
@@ -574,10 +650,12 @@ bool win_ocr_recognize_async(void *ctx,
     job->notify = snip_core_notices_enabled();
     if (job->notify) win_notice_anchor();
     job->options = snip_core_ocr_options();
-    /* Explicit table/formula/diagram modes bypass Small; mode 0 remains Small-first. */
+    /* Explicit table/formula/diagram modes bypass Small; diagram has its own VLM server. */
     if (job->options.engine == SNIP_OCR_SMALL && job->options.reserved > 0 && job->options.reserved <= 3)
         job->options.engine = SNIP_OCR_TRIMP_VL;
-    if (!win_ocr_model_ready(job->options.engine)) {
+    bool model_ready = job->options.engine == SNIP_OCR_TRIMP_VL && job->options.reserved == 3
+        ? win_trimp_diagram_ready() : win_ocr_model_ready(job->options.engine);
+    if (!model_ready) {
         win_label_t text;
         if (job->notify) win_ocr_notice(win_label(text, WL_INSTALL_OCR_IN_PREFERENCES_FIRST), 3000);
         free(job);
