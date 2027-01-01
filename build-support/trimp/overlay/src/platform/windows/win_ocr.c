@@ -455,7 +455,7 @@ static HRESULT run_offline(win_ocr_job_t *job) {
 static HANDLE trimp_vl_process;
 
 DWORD win_trimp_vl_port(void) {
-    return 11888;
+    return 11889;
 }
 
 static bool trimp_vl_file(const char *utf8) {
