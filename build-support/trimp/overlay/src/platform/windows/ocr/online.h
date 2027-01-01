@@ -49,7 +49,8 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     unsigned model = job->options.engine;
     bool umi = model == SNIP_OCR_UMI, space = model == SNIP_OCR_SPACE;
     bool local_vl = model == SNIP_OCR_TRIMP_VL;
-    if (local_vl && !win_trimp_vl_ensure_server()) return E_FAIL;
+    bool diagram_vl = local_vl && job->options.reserved == 3;
+    if (diagram_vl ? !win_trimp_diagram_ensure_server() : (local_vl && !win_trimp_vl_ensure_server())) return E_FAIL;
     WCHAR ip[54];
     const snip_umi_address_t *address = &job->options.umi_ocr_address;
     if (umi) {
@@ -88,7 +89,8 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     HINTERNET session = WinHttpOpen(L"Trimp", (umi || local_vl) ? WINHTTP_ACCESS_TYPE_NO_PROXY :
                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
     if (session) WinHttpSetTimeouts(session, 5000, 5000, 15000, local_vl ? 180000 : 30000);
-    INTERNET_PORT port = umi ? address->port : local_vl ? (INTERNET_PORT)win_trimp_vl_port() : INTERNET_DEFAULT_HTTPS_PORT;
+    INTERNET_PORT port = umi ? address->port : diagram_vl ? (INTERNET_PORT)win_trimp_diagram_port() :
+                         local_vl ? (INTERNET_PORT)win_trimp_vl_port() : INTERNET_DEFAULT_HTTPS_PORT;
     HINTERNET connection = session ? WinHttpConnect(session, host, port, 0) : NULL;
     HINTERNET req = connection ? WinHttpOpenRequest(connection, L"POST", path, NULL, NULL, NULL,
                                                    (umi || local_vl) ? 0 : WINHTTP_FLAG_SECURE) : NULL;
