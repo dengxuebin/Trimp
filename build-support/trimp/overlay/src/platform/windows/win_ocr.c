@@ -519,7 +519,7 @@ bool win_trimp_vl_ensure_server(void) {
 
         wchar_t command[8192];
         int written = _snwprintf(command, ARRAYSIZE(command) - 1,
-            L"\"%s\" --model \"%s\" --mmproj \"%s\" --host 127.0.0.1 --port %u --ctx-size 8192 --n-gpu-layers 99 --temp 0 --jinja --threads 8 --log-file \"%s\"",
+            L"\"%s\" --model \"%s\" --mmproj \"%s\" --host 127.0.0.1 --port %u --ctx-size 8192 --n-gpu-layers 99 --temp 0 --jinja --threads 8 --verbose --log-colors off --log-file \"%s\"",
             server, model, mmproj, win_trimp_vl_port(), log_file);
         if (written < 0 || (size_t)written >= ARRAYSIZE(command) - 1) return false;
         command[written] = 0;
