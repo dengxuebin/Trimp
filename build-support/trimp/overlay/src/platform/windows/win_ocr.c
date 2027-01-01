@@ -506,10 +506,21 @@ bool win_trimp_vl_ensure_server(void) {
             !win_wide(snip_core_trimp_ocr_path(1), model, ARRAYSIZE(model)) ||
             !win_wide(snip_core_trimp_ocr_path(2), mmproj, ARRAYSIZE(mmproj))) return false;
 
+        /* Preserve llama-server's own MTMD/decoder diagnostics. The HTTP
+         * response only reports a generic 500; the server log identifies the
+         * failing image-processing or backend stage. */
+        wchar_t temp[MAX_PATH], log_file[MAX_PATH];
+        DWORD temp_len = GetTempPathW(ARRAYSIZE(temp), temp);
+        if (!temp_len || temp_len >= ARRAYSIZE(temp)) return false;
+        int log_len = _snwprintf(log_file, ARRAYSIZE(log_file) - 1,
+                                 L"%sTrimp-PaddleOCR-VL-server.log", temp);
+        if (log_len < 0 || (size_t)log_len >= ARRAYSIZE(log_file) - 1) return false;
+        log_file[log_len] = 0;
+
         wchar_t command[8192];
         int written = _snwprintf(command, ARRAYSIZE(command) - 1,
-            L"\"%s\" --model \"%s\" --mmproj \"%s\" --host 127.0.0.1 --port %u --ctx-size 8192 --n-gpu-layers 99 --temp 0 --jinja --threads 8",
-            server, model, mmproj, win_trimp_vl_port());
+            L"\"%s\" --model \"%s\" --mmproj \"%s\" --host 127.0.0.1 --port %u --ctx-size 8192 --n-gpu-layers 99 --temp 0 --jinja --threads 8 --log-file \"%s\"",
+            server, model, mmproj, win_trimp_vl_port(), log_file);
         if (written < 0 || (size_t)written >= ARRAYSIZE(command) - 1) return false;
         command[written] = 0;
 
