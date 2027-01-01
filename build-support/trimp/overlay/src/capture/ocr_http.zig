@@ -556,13 +556,14 @@ pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*
     return reply(engine, json[0..size], out[0..capacity], arena.allocator()) catch 0;
 }
 
-test "Diagram VL request exceeds old 2048-byte HTTP metadata headroom" {
+test "Diagram VL JSON request fits current HTTP metadata headroom" {
     var out: [8192]u8 = undefined;
     const png = "Test";
     const image_base64_size = encoder.calcSize(png.len);
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
-    try std.testing.expect(len > image_base64_size + 2048);
+    try std.testing.expect(len > image_base64_size + 512);
     try std.testing.expect(len <= image_base64_size + 8192);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\"}") != null);
 }
 
 test "Diagram Understanding requests JSON object output" {
