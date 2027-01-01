@@ -341,6 +341,8 @@ static void ocr_save(ocr_view_t *v) {
             "    bool dark, table, markdown, diagram;\n    unsigned export_kind; /* 0=text, 1=table, 2=diagram */\n    char *export_text;\n    size_t export_len;\n    struct { wchar_t id[80], label[256], shape[24]; double x, y; } nodes[128];\n    struct { wchar_t from[80], to[80], label[160], direction[16]; } edges[256];\n    unsigned node_count, edge_count;\n    wchar_t diagram_title[256], diagram_summary[1024];\n    POINT anchor;\n    wchar_t *draft[3];\n    size_t len;\n    char text[];", 1)
 
     diagram_view_impl = r'''
+static bool ocr_write_export(const wchar_t *path, const char *data, size_t len, bool csv);
+static void ocr_save(ocr_view_t *v);
 static const char *td_ws(const char *p) {
     while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
     return p;
@@ -484,7 +486,7 @@ static int td_find_node(const ocr_view_t *v, const wchar_t *id) {
     return -1;
 }
 static bool td_parse_diagram(ocr_view_t *v) {
-    if (!v || !v->text || !v->len) return false;
+    if (!v || !v->len) return false;
     v->diagram_title[0] = 0; v->diagram_summary[0] = 0;
     const char *title = td_prop(v->text, "title");
     const char *summary = td_prop(v->text, "summary");
@@ -588,10 +590,10 @@ static void td_edge_draw(HDC dc, const ocr_view_t *v, const RECT *rects, unsigne
     int dx = cb.x - ca.x, dy = cb.y - ca.y;
     double norm = sqrt((double)dx * dx + (double)dy * dy);
     if (norm < 1) return;
-    double fa = min((double)(ra.right-ra.left)/2.0/max(1.0,fabs(dx)),
-                    (double)(ra.bottom-ra.top)/2.0/max(1.0,fabs(dy)));
-    double fb = min((double)(rb.right-rb.left)/2.0/max(1.0,fabs(dx)),
-                    (double)(rb.bottom-rb.top)/2.0/max(1.0,fabs(dy)));
+    double fa = min((double)(ra.right-ra.left)/2.0/max(1.0,fabs((double)dx)),
+                    (double)(ra.bottom-ra.top)/2.0/max(1.0,fabs((double)dy)));
+    double fb = min((double)(rb.right-rb.left)/2.0/max(1.0,fabs((double)dx)),
+                    (double)(rb.bottom-rb.top)/2.0/max(1.0,fabs((double)dy)));
     POINT start = {(LONG)(ca.x + dx*fa),(LONG)(ca.y + dy*fa)};
     POINT end = {(LONG)(cb.x - dx*fb),(LONG)(cb.y - dy*fb)};
     HPEN pen=CreatePen(PS_SOLID,2,color), old=(HPEN)SelectObject(dc,pen);
@@ -827,6 +829,9 @@ static void td_save_json(ocr_view_t *v){
     }
     if (export_kind == 0 && payload && memchr(payload, '\t', payload_len)) export_kind = 1;
     if (!win || !payload || payload_len > 16 * 1024 * 1024) return;"""
+    replace(root, "src/platform/windows/win_io.c",
+            "        source.bmiHeader = (BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER), stitch_size.width, -stitch_size.height, 1, 32};",
+            "        source.bmiHeader = (BITMAPINFOHEADER){ .biSize = sizeof(BITMAPINFOHEADER), .biWidth = stitch_size.width, .biHeight = -stitch_size.height, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB };", 1)
     replace(root, "src/platform/windows/win_io.c", ocr_open_prefix_old, ocr_open_prefix_new, 1)
     replace(root, "src/platform/windows/win_io.c",
             "    v->len = len;\n    memcpy(v->text, text, len);",
@@ -875,12 +880,10 @@ static void td_save_json(ocr_view_t *v){
             "        int height = max(v->diagram ? ocr_px(v, 500) : ocr_px(v, 220), box.bottom - box.top);", 1)
     replace(root, "src/platform/windows/win_io.c",
             "        ShowWindow(hwnd, SW_SHOW);",
-            "        if (v->diagram) SetWindowPos(hwnd, NULL, 0, 0, width, ocr_px(v, 640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);\\n        ShowWindow(hwnd, SW_SHOW);", 1)
+            "        if (v->diagram) SetWindowPos(hwnd, NULL, 0, 0, width, ocr_px(v, 640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);\n        ShowWindow(hwnd, SW_SHOW);", 1)
     replace(root, "src/platform/windows/win_io.c",
             "        SetFocus(v->edit);",
             "        if (v->edit) SetFocus(v->edit);", 1)
-    replace(root, "src/platform/windows/win_io.c", "        ShowWindow(hwnd, SW_SHOW);", "        if (v->diagram) SetWindowPos(hwnd, NULL, 0, 0, width, ocr_px(v, 640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);\\n        ShowWindow(hwnd, SW_SHOW);", 1)
-    replace(root, "src/platform/windows/win_io.c", "        SetFocus(v->edit);", "        if (v->edit) SetFocus(v->edit);", 1)
     replace(root, "src/platform/windows/win_io.c",
             "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;",
             "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;\n                case OCR_SAVE: if (v->diagram) td_save_svg(v); else ocr_save(v); return 0;\n                case OCR_JSON: td_save_json(v); return 0;", 1)
@@ -888,7 +891,10 @@ static void td_save_json(ocr_view_t *v){
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v);",
             "            for (size_t i = 0; i < ARRAYSIZE(v->draft); ++i) free(v->draft[i]);\n            free(v->export_text);\n            free(v);", 1)
 
-    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.4\n", encoding="ascii")
+    replace(root, "src/platform/windows/win_io.c",
+            "    for (int i = 0; i < ARRAYSIZE(spots); ++i)",
+            "    for (size_t i = 0; i < ARRAYSIZE(spots); ++i)", 1)
+\n    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.4\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 
