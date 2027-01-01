@@ -72,7 +72,7 @@ static void trimp_vl_save_http_error(HINTERNET request, DWORD status, win_ocr_jo
                               FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) return;
     char header[64];
-    int header_bytes = snprintf(header, sizeof(header), "HTTP %lu\\r\\n", (unsigned long)status);
+    int header_bytes = snprintf(header, sizeof(header), "HTTP %lu\r\n", (unsigned long)status);
     DWORD written = 0;
     bool saved = header_bytes > 0 && (size_t)header_bytes < sizeof(header) &&
                  WriteFile(file, header, (DWORD)header_bytes, &written, NULL) &&
