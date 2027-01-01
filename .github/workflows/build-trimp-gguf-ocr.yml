@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-trimp-portable-standard:
@@ -96,6 +96,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: trimp-0.3.2-portable-standard-x64-small-first-vl-fallback
-          path: sniplite-src/zig-out/packages/trimp_0.3.1_portable_standard.exe
+          path: sniplite-src/zig-out/packages/trimp_0.3.2_portable_standard.exe
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish Trimp 0.3.2 GitHub Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.3.2
+          target_commitish: ${{ github.sha }}
+          name: Trimp 0.3.2
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: sniplite-src/zig-out/packages/trimp_0.3.2_portable_standard.exe
