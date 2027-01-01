@@ -13,7 +13,7 @@ const encoder = std.base64.standard.Encoder;
 
 fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: text, out: []u8) !usize {
     if (png.len == 0 or png.len > 16 * 1024 * 1024 or lang >= languages.len) return 0;
-    var buf: [512]u8 = undefined;
+    var buf: [4096]u8 = undefined;
     const prefix: text = switch (engine) {
         4 => "{\"options\":{\"data.format\":\"text\"},\"base64\":\"",
         5 => try std.fmt.bufPrint(&buf, field ++ "language\"\r\n\r\n{s}\r\n" ++
@@ -25,9 +25,10 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
         }),
         7 => blk: {
             const prompt: text = switch (vl_task) {
-                0 => "Document Recognition: Read all visible content in natural order, including headings, paragraphs, labels, captions, tables and math. Output tables as Markdown and formulas as LaTeX; do not omit ordinary text.",
+                0 => "You are Trimp's visual OCR and layout parser. Inspect the entire image, classify its content, and return exactly one output format without code fences. For ordinary text, start with @@TRIMP_TEXT@@ followed by faithful text in natural reading order. For a data table, start with @@TRIMP_TABLE_TSV@@ followed by plain tab-separated rows only: use literal TAB between cells, one row per line, preserve every row and column, do not output <fcel>, <lcel>, <ecel>, <nl> or Markdown pipes, merge split currency symbols with their amounts, retain the table header, and omit a decorative title outside the grid. For a flowchart, concept map, relationship diagram, or non-data visual model, return a readable Markdown summary first, starting with @@TRIMP_DIAGRAM_MD@@; include its title, groups, hierarchy, layout, arrow directions and uncertain relationships. Then output a newline and @@TRIMP_DIAGRAM_JSON@@ followed by one valid JSON object with keys type, title, groups, nodes, edges, reading_order, chart_data, notes. groups contain id,label,kind,parent_id; nodes contain id,label,group_id,x,y; x and y are normalized 0..1 image coordinates; edges contain from,to,label,direction,kind,confidence. Preserve all visible labels, never invent connections, and mark uncertain inferences in notes. For statistical charts, include data series, axes, labels and values in chart_data. Include summary_markdown and mermaid fields in the JSON when meaningful. Return only the selected marker and its corresponding content.",
                 1 => "Table Recognition:",
                 2 => "Formula Recognition:",
+                3 => "Diagram Recognition: Describe every visible group, node and connector. Preserve normalized positions and arrow directions. Return a readable Markdown summary followed by a valid JSON graph with groups, nodes, edges, reading_order and notes. Do not invent relationships.",
                 else => return 0,
             };
             break :blk try std.fmt.bufPrint(&buf, "{{\"messages\":[{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"{s}\"}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/png;base64,", .{prompt});
@@ -100,9 +101,9 @@ pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*
     return reply(engine, json[0..size], out[0..capacity], arena.allocator()) catch 0;
 }
 
-test "PaddleOCR-VL encodes text, table and formula tasks separately" {
-    var out: [512]u8 = undefined;
-    const prompts = [_]text{ "Document Recognition:", "Table Recognition:", "Formula Recognition:" };
+test "PaddleOCR-VL encodes text, table, formula and diagram tasks separately" {
+    var out: [4096]u8 = undefined;
+    const prompts = [_]text{ "@@TRIMP_TEXT@@", "Table Recognition:", "Formula Recognition:", "Diagram Recognition:" };
     for (prompts, 0..) |prompt, task| {
         const len = try payload_with_vl_task(7, 0, false, @intCast(task), "Test", &out);
         try std.testing.expect(std.mem.indexOf(u8, out[0..len], prompt) != null);
@@ -133,4 +134,91 @@ test "OCR services encode identical image data, reject failed and malformed repl
         const len = snip_ocr_reply(@intCast(id), response.ptr, response.len, &out, out.len);
         try std.testing.expectEqualStrings("ok", out[0..len]);
     }
+}
+
+
+// Normalize PaddleOCR-VL's structural table tokens to real TSV. Empty layout
+// cells are discarded, row boundaries are retained, and split currency cells
+// such as "$" + "106,010" are joined before CSV export.
+fn normalize_paddle_table(allocator: std.mem.Allocator, source: text) ![]u8 {
+    if (std.mem.indexOf(u8, source, "<fcel>") == null and
+        std.mem.indexOf(u8, source, "<nl>") == null)
+        return allocator.dupe(u8, source);
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var i: usize = 0;
+    var row_start = true;
+    var cell_start: usize = 0;
+    while (i < source.len) {
+        if (std.mem.startsWith(u8, source[i..], "<nl>")) {
+            try out.append(allocator, '\n');
+            row_start = true;
+            cell_start = out.items.len;
+            i += 4;
+        } else if (std.mem.startsWith(u8, source[i..], "<fcel>")) {
+            const previous = out.items[cell_start..];
+            const merge_currency = previous.len == 1 and previous[0] == '$';
+            if (!row_start and !merge_currency) try out.append(allocator, '\t');
+            row_start = false;
+            cell_start = out.items.len;
+            i += 6;
+        } else if (std.mem.startsWith(u8, source[i..], "<lcel>") or
+                   std.mem.startsWith(u8, source[i..], "<ecel>")) {
+            i += 6;
+        } else {
+            const ch = source[i];
+            if (ch == '\r' and i + 1 < source.len and source[i + 1] == '\n') {
+                try out.append(allocator, '\n');
+                row_start = true;
+                cell_start = out.items.len;
+                i += 2;
+            } else {
+                try out.append(allocator, ch);
+                if (ch == '\n') {
+                    row_start = true;
+                    cell_start = out.items.len;
+                }
+                i += 1;
+            }
+        }
+    }
+
+    const normalized = try out.toOwnedSlice(allocator);
+    // Table titles and empty layout rows can precede the actual grid. Start
+    // at the first row with a column separator so they do not become CSV data.
+    var line_start: usize = 0;
+    while (line_start < normalized.len) {
+        var line_end = line_start;
+        while (line_end < normalized.len and normalized[line_end] != '\n') : (line_end += 1) {}
+        if (std.mem.indexOfScalar(u8, normalized[line_start..line_end], '\t') != null) {
+            const result = try allocator.dupe(u8, normalized[line_start..]);
+            allocator.free(normalized);
+            return result;
+        }
+        line_start = if (line_end < normalized.len) line_end + 1 else normalized.len;
+    }
+    return normalized;
+}
+
+pub export fn snip_ocr_normalize_table(src: [*]const u8, size: usize, out: [*]u8, capacity: usize) callconv(.c) usize {
+    if (size == 0 or size > 16 * 1024 * 1024) return 0;
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const normalized = normalize_paddle_table(arena.allocator(), src[0..size]) catch return 0;
+    if (normalized.len == 0 or normalized.len > capacity) return 0;
+    @memcpy(out[0..normalized.len], normalized);
+    return normalized.len;
+}
+
+test "PaddleOCR-VL cell tokens become TSV and split currency cells are joined" {
+    const source = "WCM Analytics Employee Database<lcel><lcel><nl><ecel><ecel><nl>" ++
+        "<fcel>Employee ID<fcel>First Name<fcel>Current Salary<ecel><nl>" ++
+        "<fcel>1102<fcel>Vanesa<fcel>$<fcel>106,010<nl>";
+    const actual = try normalize_paddle_table(std.testing.allocator, source);
+    defer std.testing.allocator.free(actual);
+    try std.testing.expectEqualStrings(
+        "Employee ID\tFirst Name\tCurrent Salary\n1102\tVanesa\t$106,010\n",
+        actual,
+    );
 }

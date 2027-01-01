@@ -426,6 +426,7 @@ void snip_core_ocr_state(int state);
 size_t snip_ocr_payload(uint8_t engine, uint8_t lang, bool accurate, const uint8_t *png, size_t size, uint8_t *out, size_t capacity);
 size_t snip_ocr_payload_ex(uint8_t engine, uint8_t lang, bool accurate, uint8_t vl_task, const uint8_t *png, size_t size, uint8_t *out, size_t capacity);
 size_t snip_ocr_reply(uint8_t engine, const uint8_t *json, size_t size, char *out, size_t capacity);
+size_t snip_ocr_normalize_table(const char *src_utf8, size_t src_len, char *out_buf, size_t out_cap);
 /* Report asset bytes on the UI thread. Zero total means unknown length.
  * Returns true only when the visible page needs to be repainted. */
 enum { SNIP_DOWNLOAD_OCR, SNIP_DOWNLOAD_BASE, SNIP_DOWNLOAD_UPDATE };
