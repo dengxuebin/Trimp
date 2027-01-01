@@ -275,7 +275,7 @@ pub const PrefsUi = struct {
     // Combo widgets retain their choice slices after layout() returns.
     // Keep translated Trimp options in persistent PrefsUi storage, not stack arrays.
     trimp_task_choices: [4][]const u8 = undefined,
-    trimp_path_choices: [3][]const u8 = undefined,
+    trimp_path_choices: [5][]const u8 = undefined,
     choice_count: usize = 0,
     editing_rate: bool = false,
     rate_buf: [8]u8 = @splat(0),
@@ -572,13 +572,21 @@ pub const PrefsUi = struct {
                         locale.tr(.trimp_task_diagram),
                     };
                     self.add_combo(x0, &y, split, field_w, row_h, gap, .trimp_vl_task, locale.tr(.trimp_vl_task), &self.trimp_task_choices, cfg.trimp_vl_task);
-                    self.trimp_path_choices = .{ locale.tr(.trimp_server_path), locale.tr(.trimp_main_model_path), locale.tr(.trimp_mmproj_path) };
+                    self.trimp_path_choices = .{
+                        locale.tr(.trimp_server_path),
+                        locale.tr(.trimp_main_model_path),
+                        locale.tr(.trimp_mmproj_path),
+                        locale.tr(.trimp_diagram_model_path),
+                        locale.tr(.trimp_diagram_mmproj_path),
+                    };
                     self.add_combo(x0, &y, split, field_w, row_h, gap, .trimp_path_target, locale.tr(.trimp_path_target), &self.trimp_path_choices, self.trimp_path_target);
                     const apply_w = dip(scale, 100);
                     self.field = switch (self.trimp_path_target) {
                         0 => .trimp_server_path,
                         1 => .trimp_model_path,
-                        else => .trimp_mmproj_path,
+                        2 => .trimp_mmproj_path,
+                        3 => .trimp_diagram_model_path,
+                        else => .trimp_diagram_mmproj_path,
                     };
                     self.field_rect = .{ .left = x0, .top = y, .right = x0 + pane_w - apply_w - gap, .bottom = y + row_h };
                     self.add_button(x0 + pane_w - apply_w, &y, apply_w, row_h, gap, .field_apply, locale.tr(.trimp_apply_path));
@@ -1332,7 +1340,7 @@ pub const PrefsUi = struct {
             .ocr_model => cfg.ocr_accurate = idx != 0,
             .trimp_vl_task => cfg.trimp_vl_task = @intCast(@min(idx, 3)),
             .ocr_engine => cfg.ocr_engine = if (std.mem.eql(u8, @import("features").edition, "portable_standard")) 1 else @intCast(@min(idx, 6)),
-            .trimp_path_target => self.trimp_path_target = @min(idx, 2),
+            .trimp_path_target => self.trimp_path_target = @min(idx, 4),
             .ocr_language => cfg.ocr_language = @intCast(@min(idx, 8)),
             .rec_audio => cfg.rec_audio = @intCast(@min(idx, 3)),
             .rec_fps => cfg.rec_fps_index = cfg.rec_format.rate_index(idx),
