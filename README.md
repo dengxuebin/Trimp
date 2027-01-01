@@ -6,7 +6,7 @@ This repository contains **Trimp-specific native source overlays, patch tooling,
 
 ## Current release: 0.3.8 Portable Standard
 
-Trimp 0.3.8 improves **PaddleOCR-VL server-error diagnostics** while keeping the default **Small-first OCR pipeline**. When the local VL server returns a non-success HTTP status, Trimp saves the status and response body to `%TEMP%\\Trimp-PaddleOCR-VL-error.txt` and displays the path in the notification. Transport failures still identify the exact WinHTTP step and error code. Diagram Understanding and the OCR toolbar's **“Recognizing”** state remain included:
+Trimp 0.3.8 improves **PaddleOCR-VL server-error diagnostics** while keeping the default **Small-first OCR pipeline**. When the local VL server returns a non-success HTTP status, Trimp saves the status and response body to `%TEMP%\Trimp-PaddleOCR-VL-error.txt` and displays the path in the notification. Transport failures still identify the exact WinHTTP step and error code. Diagram Understanding and the OCR toolbar's **“Recognizing”** state remain included:
 
 - Press Ctrl+O to run OCR. Choose Automatic (Small-first), Table Recognition, Formula Recognition, or Diagram Understanding in Preferences.
 - PP-OCRv6 Small remains the first-stage recognizer for ordinary text. Explicit Table, Formula and Diagram modes send the selection directly to PaddleOCR-VL.
@@ -17,7 +17,7 @@ Trimp 0.3.8 improves **PaddleOCR-VL server-error diagnostics** while keeping the
 - Table recognition preserves rows and columns as TSV; the Save dialog exports UTF-8-BOM CSV or Markdown from the Markdown view. Ordinary text saves as TXT.
 - If VL fails or the returned diagram structure is invalid, the original OCR text/diagram explanation is retained; no fake SVG is substituted. No additional model is bundled; existing PaddleOCR-VL server/model/mmproj settings are reused.
 
-Source-level tests cover table normalization, XML-safe SVG text, directed connectors and chart rendering. Windows build and shared core tests run in GitHub Actions. Actual GUI behavior and real GGUF inference still require manual Windows testing with representative diagrams and charts. For PaddleOCR-VL HTTP errors, inspect `%TEMP%\\Trimp-PaddleOCR-VL-error.txt` and share its contents when reporting a failure.
+Source-level tests cover table normalization, XML-safe SVG text, directed connectors and chart rendering. Windows build and shared core tests run in GitHub Actions. Actual GUI behavior and real GGUF inference still require manual Windows testing with representative diagrams and charts. For PaddleOCR-VL HTTP errors, inspect `%TEMP%\Trimp-PaddleOCR-VL-error.txt` and share its contents when reporting a failure.
 
 ## Build
 
