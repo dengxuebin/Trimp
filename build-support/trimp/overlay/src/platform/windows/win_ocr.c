@@ -411,6 +411,7 @@ static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
     if (job->options.engine == SNIP_OCR_SMALL && (FAILED(job->status) || small_result_needs_vl(job))) {
         char *small_text = job->text;
         size_t small_length = job->length;
+        HRESULT small_status = job->status;
         snip_ocr_options_t small_options = job->options;
         job->text = NULL;
         job->length = 0;
@@ -425,8 +426,7 @@ static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
             job->text = small_text;
             job->length = small_length;
             job->options = small_options;
-            if (SUCCEEDED(small_options.engine == SNIP_OCR_SMALL ? job->status : E_FAIL))
-                job->status = S_OK;
+            job->status = small_status;
         }
     }
     InterlockedExchange(&job->done, 1);
