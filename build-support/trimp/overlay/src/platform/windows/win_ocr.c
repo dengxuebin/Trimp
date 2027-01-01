@@ -179,8 +179,57 @@ static bool diagram_like_boxes(const offline_lines_t *lines, int width, int heig
 /* Add a stable format marker and normalize PaddleOCR-VL's HTML-like table
  * cell stream before the result reaches the native editor or clipboard. */
 static void normalize_vl_output(win_ocr_job_t *job) {
-    static const char marker[] = "@@TRIMP_TABLE_TSV@@";
+    static const char diagram_md[] = "@@TRIMP_DIAGRAM_MD@@";
+    static const char diagram_json[] = "@@TRIMP_DIAGRAM_JSON@@";
+    static const char diagram_svg[] = "@@TRIMP_DIAGRAM_SVG@@";
+
     if (!job->text || !job->length) return;
+
+    /* Diagram Understanding returns a Markdown explanation plus structured
+     * JSON. Reconstruct the vector image locally so the output can be saved
+     * as a real SVG instead of being limited to text or Mermaid source. */
+    if (job->length >= sizeof(diagram_md) - 1 &&
+        memcmp(job->text, diagram_md, sizeof(diagram_md) - 1) == 0) {
+        char *json_tag = strstr(job->text, "\n@@TRIMP_DIAGRAM_JSON@@");
+        if (json_tag) {
+            const char *json = json_tag + 1 + sizeof(diagram_json) - 1;
+            if (*json == '\r') ++json;
+            if (*json == '\n') ++json;
+            size_t json_len = job->length - (size_t)(json - job->text);
+            while (json_len && (json[json_len - 1] == '\r' || json[json_len - 1] == '\n' ||
+                                json[json_len - 1] == ' ' || json[json_len - 1] == '\t')) --json_len;
+            if (json_len && json_len <= (1u << 20)) {
+                const size_t svg_capacity = 2u << 20;
+                char *svg = malloc(svg_capacity);
+                size_t svg_len = svg ? snip_ocr_diagram_svg(json, json_len, svg, svg_capacity) : 0;
+                if (svg_len) {
+                    const size_t md_len = (size_t)(json_tag - job->text);
+                    const size_t json_header_len = sizeof("\n@@TRIMP_DIAGRAM_JSON@@\n") - 1;
+                    const size_t svg_header_len = sizeof("\n@@TRIMP_DIAGRAM_SVG@@\n") - 1;
+                    if (md_len <= SIZE_MAX - json_header_len - json_len - svg_header_len - svg_len - 1) {
+                        size_t total = md_len + json_header_len + json_len + svg_header_len + svg_len;
+                        char *combined = malloc(total + 1);
+                        if (combined) {
+                            size_t at = 0;
+                            memcpy(combined + at, job->text, md_len); at += md_len;
+                            memcpy(combined + at, "\n@@TRIMP_DIAGRAM_JSON@@\n", json_header_len); at += json_header_len;
+                            memcpy(combined + at, json, json_len); at += json_len;
+                            memcpy(combined + at, "\n@@TRIMP_DIAGRAM_SVG@@\n", svg_header_len); at += svg_header_len;
+                            memcpy(combined + at, svg, svg_len); at += svg_len;
+                            combined[at] = 0;
+                            free(job->text);
+                            job->text = combined;
+                            job->length = at;
+                        }
+                    }
+                }
+                free(svg);
+            }
+        }
+        return;
+    }
+
+    static const char marker[] = "@@TRIMP_TABLE_TSV@@";
     bool marked = job->length >= sizeof(marker) - 1 &&
                   memcmp(job->text, marker, sizeof(marker) - 1) == 0;
     const char *src = job->text;
