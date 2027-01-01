@@ -74,7 +74,8 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
         SecureZeroMemory(headers, sizeof(headers));
         return E_FAIL;
     }
-    size_t cap = (bytes + 2) / 3 * 4 + 2048;
+    /* Leave room for the task prompt and JSON envelope. Diagram mode needs >2 KiB. */
+    size_t cap = (bytes + 2) / 3 * 4 + 8192;
     BYTE *body = malloc(cap);
     size_t length = body ? (local_vl ?
         snip_ocr_payload_ex(model, job->options.language, job->options.accurate, job->options.reserved, png, bytes, body, cap) :
