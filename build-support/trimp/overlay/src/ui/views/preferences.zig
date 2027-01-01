@@ -547,8 +547,8 @@ pub const PrefsUi = struct {
                 // and PaddleOCR-VL through the user's llama.cpp server for tables/formulas.
                 const trimp = std.mem.eql(u8, @import("features").edition, "portable_standard");
                 if (trimp) {
-                    // Trimp is an automatic pipeline: Small first, whole-image
-                    // PaddleOCR-VL fallback. The user does not choose a model/task.
+                    // Trimp defaults to automatic Small-first recognition, with explicit
+                    // Table, Formula and Diagram Understanding modes when requested.
                     self.add_text(x0, &y, pane_w, scale, locale.tr(.trimp_text_hint));
                     self.add_text(x0, &y, pane_w, scale, switch (self.ocr_state) {
                         1, 4 => locale.tr(.ocr_ready),
