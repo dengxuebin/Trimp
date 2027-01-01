@@ -15,7 +15,7 @@ typedef struct win_ocr_job {
     bool table, notify;
     bool needs_vl;
     bool vl_attempted;
-    uint8_t requested_engine, requested_task, vl_stage;
+    uint8_t requested_engine, requested_task, vl_stage, vl_transport_step;
     DWORD vl_http_status, vl_winhttp_error, vl_response_bytes;
     snip_ocr_options_t options;
     char *text;
@@ -34,6 +34,17 @@ enum {
     TRIMP_VL_STAGE_HTTP,
     TRIMP_VL_STAGE_READ,
     TRIMP_VL_STAGE_REPLY
+};
+
+enum {
+    TRIMP_VL_TRANSPORT_NONE,
+    TRIMP_VL_TRANSPORT_SESSION,
+    TRIMP_VL_TRANSPORT_TIMEOUTS,
+    TRIMP_VL_TRANSPORT_CONNECT,
+    TRIMP_VL_TRANSPORT_OPEN_REQUEST,
+    TRIMP_VL_TRANSPORT_OPTIONS,
+    TRIMP_VL_TRANSPORT_SEND,
+    TRIMP_VL_TRANSPORT_RECEIVE
 };
 
 static HRESULT format_lines(win_ocr_job_t *job, char **texts, size_t *lens, snip_rect_t *rects,
@@ -698,22 +709,41 @@ void win_ocr_complete(win_context_t *win) {
     snip_core_command_notices(previous);
     if (job->notify && !ok && (!panel || FAILED(job->status))) {
         if (job->vl_attempted) {
-            WCHAR message[192];
-            const WCHAR *stage = L"unknown";
-            switch (job->vl_stage) {
-                case TRIMP_VL_STAGE_SERVER: stage = L"server/model startup"; break;
-                case TRIMP_VL_STAGE_PNG: stage = L"image encoding"; break;
-                case TRIMP_VL_STAGE_PAYLOAD: stage = L"request payload"; break;
-                case TRIMP_VL_STAGE_REQUEST: stage = L"HTTP transport"; break;
-                case TRIMP_VL_STAGE_HTTP: stage = L"HTTP response"; break;
-                case TRIMP_VL_STAGE_READ: stage = L"response read"; break;
-                case TRIMP_VL_STAGE_REPLY: stage = L"response JSON/content"; break;
-                default: stage = L"unknown";
+            WCHAR message[96];
+            if (job->vl_stage == TRIMP_VL_STAGE_REQUEST) {
+                const WCHAR *step = L"request";
+                switch (job->vl_transport_step) {
+                    case TRIMP_VL_TRANSPORT_SESSION: step = L"session"; break;
+                    case TRIMP_VL_TRANSPORT_TIMEOUTS: step = L"timeouts"; break;
+                    case TRIMP_VL_TRANSPORT_CONNECT: step = L"connect"; break;
+                    case TRIMP_VL_TRANSPORT_OPEN_REQUEST: step = L"open request"; break;
+                    case TRIMP_VL_TRANSPORT_OPTIONS: step = L"request options"; break;
+                    case TRIMP_VL_TRANSPORT_SEND: step = L"send"; break;
+                    case TRIMP_VL_TRANSPORT_RECEIVE: step = L"receive"; break;
+                    default: step = L"request";
+                }
+                if (job->vl_winhttp_error)
+                    wsprintfW(message, L"VL %s failed: WinHTTP %lu", step, job->vl_winhttp_error);
+                else
+                    wsprintfW(message, L"VL %s failed", step);
+            } else if (job->vl_http_status) {
+                wsprintfW(message, L"VL HTTP %lu", job->vl_http_status);
+            } else {
+                const WCHAR *stage = L"unknown";
+                switch (job->vl_stage) {
+                    case TRIMP_VL_STAGE_SERVER: stage = L"server/model startup"; break;
+                    case TRIMP_VL_STAGE_PNG: stage = L"image encoding"; break;
+                    case TRIMP_VL_STAGE_PAYLOAD: stage = L"request payload"; break;
+                    case TRIMP_VL_STAGE_HTTP: stage = L"HTTP response"; break;
+                    case TRIMP_VL_STAGE_READ: stage = L"response read"; break;
+                    case TRIMP_VL_STAGE_REPLY: stage = L"response JSON"; break;
+                    default: stage = L"unknown";
+                }
+                if (job->vl_winhttp_error)
+                    wsprintfW(message, L"VL %s failed: %lu", stage, job->vl_winhttp_error);
+                else
+                    wsprintfW(message, L"VL %s failed", stage);
             }
-            wsprintfW(message,
-                L"PaddleOCR-VL failed: %s | engine=%u task=%u HTTP=%lu WinHTTP=%lu body=%luB",
-                stage, (unsigned)job->requested_engine, (unsigned)job->requested_task,
-                job->vl_http_status, job->vl_winhttp_error, job->vl_response_bytes);
             win_ocr_notice(message, 6000);
         } else if (!FAILED(job->status)) {
             WCHAR message[160];
