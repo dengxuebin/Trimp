@@ -4,9 +4,9 @@ Trimp is a Windows x64 portable screenshot and OCR application based on the pinn
 
 This repository contains **Trimp-specific native source overlays, patch tooling, the application icon, and the Windows build workflow**. The upstream source is checked out by the workflow at a fixed commit; it is not vendored here.
 
-## Current release: 0.3.1 Portable Standard
+## Current release: 0.3.2 Portable Standard
 
-Trimp 0.3.1 extends the single-button, **Small-first OCR pipeline** with structured table and diagram output:
+Trimp 0.3.2 carries forward the single-button, **Small-first OCR pipeline** with structured table and diagram output. The OCR toolbar action and the in-progress recognition notice both display **“Recognizing”**:
 
 - Press \`Ctrl+O\` to run the same native recognition action; Trimp selects the processing path automatically.
 - PP-OCRv6 Small remains the first-stage recognizer for ordinary text.
@@ -27,7 +27,7 @@ It:
 2. Audits the Trimp GGUF and Small-first OCR overlays.
 3. Applies `build-support/trimp/apply_trimp_patch.py`.
 4. Applies the multi-size Trimp application icon.
-5. Builds `trimp_0.3.1_portable_standard.exe` for Windows x64 with Zig 0.17.1.
+5. Builds `trimp_0.3.2_portable_standard.exe` for Windows x64 with Zig 0.17.1.
 6. Runs the Trimp and shared core test suite, verifies file version and SHA-256, then uploads the EXE as a workflow artifact.
 
 The workflow artifact is temporary (14-day retention). A downloadable binary is also provided in the successful workflow run's Artifacts section.
