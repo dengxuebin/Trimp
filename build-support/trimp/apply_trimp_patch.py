@@ -99,7 +99,7 @@ def main() -> int:
         root,
         "src/platform/windows/labels.tsv",
         "Recognizing text…\t正在识别...\t正在辨識...\t読み取り中...\t인식 중...\tLecture du texte...\tText wird erkannt...\tLeyendo el texto...",
-        "Recognizing\t正在识别...\t正在辨識...\t読み取り中...\t인식 중...\tLecture du texte...\tText wird erkannt...\tLeyendo el texto...",
+        "Recognizing\t识别\t识别\t読み取り中...\t인식 중...\tLecture du texte...\tText wird erkannt...\tLeyendo el texto...",
         1,
     )
 
