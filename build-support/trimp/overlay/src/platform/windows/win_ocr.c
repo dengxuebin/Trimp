@@ -17,6 +17,7 @@ typedef struct win_ocr_job {
     bool vl_attempted;
     uint8_t requested_engine, requested_task, vl_stage, vl_transport_step;
     DWORD vl_http_status, vl_winhttp_error, vl_response_bytes;
+    bool vl_error_saved;
     snip_ocr_options_t options;
     char *text;
     size_t length;
