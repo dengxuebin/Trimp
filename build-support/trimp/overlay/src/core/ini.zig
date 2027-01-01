@@ -434,6 +434,14 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
     };
 }
 
+
+test "Trimp VL task names map to stable mode indices" {
+    try std.testing.expectEqual(@as(?u8, 0), index(&trimp_vl_tasks, "auto"));
+    try std.testing.expectEqual(@as(?u8, 1), index(&trimp_vl_tasks, "table"));
+    try std.testing.expectEqual(@as(?u8, 2), index(&trimp_vl_tasks, "formula"));
+    try std.testing.expectEqual(@as(?u8, 3), index(&trimp_vl_tasks, "diagram"));
+}
+
 const Lines = struct {
     text: Text,
     pos: usize = 0,
