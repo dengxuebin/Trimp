@@ -41,7 +41,7 @@ def main() -> int:
       ("build.zig", 'const app = b.addExecutable(.{\n        .name = "sniplite",', 'const app = b.addExecutable(.{\n        .name = if (edition == .portable_standard) "trimp" else "sniplite",', 1),
       ("build.zig", 'if (edition == .installer) "sniplite" else b.fmt("sniplite {s}", .{@tagName(edition)})', 'switch (edition) { .portable_standard => "Trimp", .installer => "sniplite", else => b.fmt("sniplite {s}", .{@tagName(edition)}) }', 1),
       ("src/version.zig", "pub const major = 2;", "pub const major = 0;", 1),
-      ("src/version.zig", "pub const minor = 0;", "pub const minor = 2;", 1),
+      ("src/version.zig", "pub const minor = 0;", "pub const minor = 3;", 1),
       ("src/version.zig", 'pub const number = if (patch == 0) std.fmt.comptimePrint("{d}.{d}", .{ major, minor }) else std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 'pub const number = std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 1),
       ("src/core/config.zig", 'pub const product = "sniplite " ++ version;', 'pub const product = "Trimp " ++ version;', 1),
       ("src/core/config.zig", "ocr_engine: u8 = 0,", "ocr_engine: u8 = 1,", 1),
@@ -162,7 +162,35 @@ def main() -> int:
     for rel, old, new, n in toolbar_patches:
         replace(root, rel, old, new, n)
 
-    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.2.0\n", encoding="ascii")
+    # Trimp 0.3.0 uses one Ctrl+O recognition action. The other legacy text-copy
+    # and manual table/formula actions are hidden and their shortcuts disabled.
+    auto_patches = [
+      ("src/core/action.zig",
+       "        .ocr, .ocr_copy => features.ocr,",
+       "        .ocr => features.ocr,\n        .ocr_copy => false,", 1),
+      ("src/core/action.zig",
+       "        .ocr, .ocr_copy, .ocr_table => features.ocr,",
+       "        .ocr => features.ocr,\n        .ocr_copy, .ocr_table => false,", 1),
+      ("src/core/action.zig",
+       '    "F4",\n    "Shift+F4",',
+       '    "F4",\n    "None",', 1),
+      ("src/core/action.zig",
+       "ctrl('C'),       ctrl('S'),       ctrl('T'), ctrl('O'), ctrl_shift('C'), ctrl('L'),",
+       "ctrl('C'),       ctrl('S'),       ctrl('T'), ctrl('O'), .{},             ctrl('L'),", 1),
+      ("src/core/action.zig",
+       "ctrl('7'),       ctrl('8'),       ctrl('9'), .{},       .{},             .{ .key = 'C' }, ctrl_shift('O'),",
+       "ctrl('7'),       ctrl('8'),       ctrl('9'), .{},       .{},             .{ .key = 'C' }, .{},", 1),
+      ("src/ui/views/capture_bar.zig",
+       "pub fn button_visible(id: ToolbarButtonId, state: PropBarState) bool {\n    return switch (id) {\n        .action_ocr_table => state.trimp_vl and Actions.visible(id, state.pin_edit, state.show_ocr),\n        else => Actions.visible(id, state.pin_edit, state.show_ocr),\n    };\n}",
+       "pub fn button_visible(id: ToolbarButtonId, state: PropBarState) bool {\n    return switch (id) {\n        .action_ocr_table, .action_ocr_copy => false,\n        else => Actions.visible(id, state.pin_edit, state.show_ocr),\n    };\n}", 1),
+      ("src/ui/views/capture_bar.zig",
+       "const ocr_count: i32 = if (!state.show_ocr or !@import(\"features\").ocr) 0 else if (state.trimp_vl) 3 else 2;",
+       "const ocr_count: i32 = if (!state.show_ocr or !@import(\"features\").ocr) 0 else 1;", 1),
+    ]
+    for rel, old, new, n in auto_patches:
+        replace(root, rel, old, new, n)
+
+    (root / ".trimp-patched").write_text(BASE_COMMIT + "\\nTrimp portable_standard 0.3.0\\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 
