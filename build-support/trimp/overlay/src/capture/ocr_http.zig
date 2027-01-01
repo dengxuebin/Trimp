@@ -206,8 +206,8 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
         const value = minimum + fraction * range;
         try diagram_append(out, allocator,
             "<line x1=\"{d}\" y1=\"{d}\" x2=\"{d}\" y2=\"{d}\" stroke=\"#e6ebf1\" stroke-width=\"1\"/>" ++
-            "<text x=\"{d}\" y=\"{d}\" text-anchor=\"end\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#64748b\">{d:.2}</text>",
-            .{ left, y, right, y, left - 14, y + 4, value });
+            "<text x=\"{d}\" y=\"{d}\" text-anchor=\"end\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#64748b\">{d}</text>",
+            .{ left, y, right, y, left - 14, y + 4, @as(i32, @intFromFloat(@round(value))) });
     }
     try diagram_append(out, allocator,
         "<line x1=\"{d}\" y1=\"{d}\" x2=\"{d}\" y2=\"{d}\" stroke=\"#334155\" stroke-width=\"2\"/>" ++
@@ -226,7 +226,7 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
                 const number = diagram_number(value) orelse continue;
                 const x = @as(f64, @floatFromInt(left)) + band * (@as(f64, @floatFromInt(index)) + 0.5);
                 const y = @as(f64, @floatFromInt(bottom)) - ((number - minimum) / range * plot_height);
-                try diagram_append(&points, allocator, "{d:.1},{d:.1} ", .{ x, y });
+                try diagram_append(&points, allocator, "{d},{d} ", . { @as(i32, @intFromFloat(@round(x))), @as(i32, @intFromFloat(@round(y))) });
             }
             try diagram_append(out, allocator,
                 "<polyline points=\"{s}\" fill=\"none\" stroke=\"{s}\" stroke-width=\"3\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
@@ -236,8 +236,8 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
                 const x = @as(f64, @floatFromInt(left)) + band * (@as(f64, @floatFromInt(index)) + 0.5);
                 const y = @as(f64, @floatFromInt(bottom)) - ((number - minimum) / range * plot_height);
                 try diagram_append(out, allocator,
-                    "<circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"5\" fill=\"{s}\" stroke=\"#fff\" stroke-width=\"2\"/>",
-                    .{ x, y, color });
+                    "<circle cx=\"{d}\" cy=\"{d}\" r=\"5\" fill=\"{s}\" stroke=\"#fff\" stroke-width=\"2\"/>",
+                    .{ @as(i32, @intFromFloat(@round(x))), @as(i32, @intFromFloat(@round(y))), color });
             }
         }
     } else {
@@ -252,8 +252,8 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
                 const y = @min(y_value, @as(f64, @floatFromInt(baseline)));
                 const height = @abs(@as(f64, @floatFromInt(baseline)) - y_value);
                 try diagram_append(out, allocator,
-                    "<rect x=\"{d:.1}\" y=\"{d:.1}\" width=\"{d:.1}\" height=\"{d:.1}\" rx=\"3\" fill=\"{s}\"/>",
-                    .{ x, y, group_width * 0.88, height, palette[series_index % palette.len] });
+                    "<rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"{d}\" rx=\"3\" fill=\"{s}\"/>",
+                    .{ @as(i32, @intFromFloat(@round(x))), @as(i32, @intFromFloat(@round(y))), @as(i32, @intFromFloat(@round(group_width * 0.88))), @as(i32, @intFromFloat(@round(height))), palette[series_index % palette.len] });
             }
         }
     }
@@ -261,8 +261,8 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
     for (categories, 0..) |category, index| {
         const x = @as(f64, @floatFromInt(left)) + band * (@as(f64, @floatFromInt(index)) + 0.5);
         try diagram_append(out, allocator,
-            "<text x=\"{d:.1}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#475569\">",
-            .{ x, bottom + 25 });
+            "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#475569\">",
+            .{ @as(i32, @intFromFloat(@round(x))), bottom + 25 });
         try diagram_escape(out, allocator, diagram_string(category, ""));
         try out.appendSlice(allocator, "</text>");
     }
