@@ -642,7 +642,7 @@ bool win_ocr_recognize_async(void *ctx,
     job->requested_engine = job->options.engine;
     job->requested_task = job->options.reserved;
     /* Explicit table/formula/diagram modes bypass Small; mode 0 remains Small-first. */
-    if (job->options.engine == SNIP_OCR_SMALL && job->options.reserved > 0 && job->options.reserved <= 3)
+    if (job->options.reserved > 0 && job->options.reserved <= 3)
         job->options.engine = SNIP_OCR_TRIMP_VL;
     if (!win_ocr_model_ready(job->options.engine)) {
         win_label_t text;
