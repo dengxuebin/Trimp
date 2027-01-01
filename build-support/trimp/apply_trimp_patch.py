@@ -338,8 +338,388 @@ static void ocr_save(ocr_view_t *v) {
             "enum { OCR_EDIT = 1000, OCR_COPY, OCR_TABLE, OCR_MD, OCR_SAVE };", 1)
     replace(root, "src/platform/windows/win_io.c",
             "    bool dark, table, markdown;\n    POINT anchor;\n    wchar_t *draft[3];\n    size_t len;\n    char text[];",
-            "    bool dark, table, markdown;\n    unsigned export_kind; /* 0=text, 1=table, 2=diagram */\n    char *export_text;\n    size_t export_len;\n    POINT anchor;\n    wchar_t *draft[3];\n    size_t len;\n    char text[];", 1)
-    replace(root, "src/platform/windows/win_io.c", ocr_copy_old, ocr_copy_old + "\n" + ocr_save_impl, 1)
+            "    bool dark, table, markdown, diagram;\n    unsigned export_kind; /* 0=text, 1=table, 2=diagram */\n    char *export_text;\n    size_t export_len;\n    struct { wchar_t id[80], label[256], shape[24]; double x, y; } nodes[128];\n    struct { wchar_t from[80], to[80], label[160], direction[16]; } edges[256];\n    unsigned node_count, edge_count;\n    wchar_t diagram_title[256], diagram_summary[1024];\n    POINT anchor;\n    wchar_t *draft[3];\n    size_t len;\n    char text[];", 1)
+
+    diagram_view_impl = r'''
+static const char *td_ws(const char *p) {
+    while (*p == ' ' || *p == '\\t' || *p == '\\r' || *p == '\\n') ++p;
+    return p;
+}
+static const char *td_string_end(const char *p) {
+    if (!p || *p != '"') return NULL;
+    ++p;
+    while (*p) {
+        if (*p == '\\\\') { if (!p[1]) return NULL; p += 2; continue; }
+        if (*p++ == '"') return p;
+    }
+    return NULL;
+}
+static const char *td_skip(const char *p) {
+    p = td_ws(p);
+    if (*p == '"') return td_string_end(p);
+    if (*p == '{') {
+        ++p;
+        for (;;) {
+            p = td_ws(p);
+            if (*p == '}') return p + 1;
+            const char *k = td_string_end(p);
+            if (!k) return NULL;
+            p = td_ws(k);
+            if (*p++ != ':') return NULL;
+            p = td_skip(p);
+            if (!p) return NULL;
+            p = td_ws(p);
+            if (*p == ',') { ++p; continue; }
+            if (*p == '}') return p + 1;
+            return NULL;
+        }
+    }
+    if (*p == '[') {
+        ++p;
+        for (;;) {
+            p = td_ws(p);
+            if (*p == ']') return p + 1;
+            p = td_skip(p);
+            if (!p) return NULL;
+            p = td_ws(p);
+            if (*p == ',') { ++p; continue; }
+            if (*p == ']') return p + 1;
+            return NULL;
+        }
+    }
+    const char *start = p;
+    while (*p && *p != ',' && *p != ']' && *p != '}' && *p != '\\r' && *p != '\\n') ++p;
+    return p > start ? p : NULL;
+}
+static const char *td_prop(const char *object, const char *name) {
+    if (!object || *td_ws(object) != '{') return NULL;
+    const char *p = td_ws(object) + 1;
+    size_t wanted = strlen(name);
+    for (;;) {
+        p = td_ws(p);
+        if (*p == '}' || !*p) return NULL;
+        const char *key_end = td_string_end(p);
+        if (!key_end) return NULL;
+        bool match = (size_t)(key_end - p) == wanted + 2 && !memcmp(p + 1, name, wanted);
+        p = td_ws(key_end);
+        if (*p++ != ':') return NULL;
+        const char *value = td_ws(p);
+        if (match) return value;
+        p = td_skip(value);
+        if (!p) return NULL;
+        p = td_ws(p);
+        if (*p == ',') { ++p; continue; }
+        return NULL;
+    }
+}
+static bool td_utf8(unsigned cp, char *out, size_t cap, size_t *used) {
+    unsigned char b[4]; size_t n;
+    if (cp <= 0x7f) { b[0] = (unsigned char)cp; n = 1; }
+    else if (cp <= 0x7ff) { b[0] = 0xc0 | (cp >> 6); b[1] = 0x80 | (cp & 63); n = 2; }
+    else if (cp <= 0xffff) { b[0] = 0xe0 | (cp >> 12); b[1] = 0x80 | ((cp >> 6) & 63); b[2] = 0x80 | (cp & 63); n = 3; }
+    else if (cp <= 0x10ffff) { b[0] = 0xf0 | (cp >> 18); b[1] = 0x80 | ((cp >> 12) & 63); b[2] = 0x80 | ((cp >> 6) & 63); b[3] = 0x80 | (cp & 63); n = 4; }
+    else return false;
+    if (*used + n >= cap) return false;
+    memcpy(out + *used, b, n); *used += n;
+    return true;
+}
+static unsigned td_hex4(const char *p, bool *ok) {
+    unsigned value = 0; *ok = true;
+    for (unsigned i = 0; i < 4; ++i) {
+        char c = p[i]; unsigned d;
+        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+        else { *ok = false; return 0; }
+        value = (value << 4) | d;
+    }
+    return value;
+}
+static bool td_decode(const char *p, wchar_t *out, size_t cap) {
+    if (!p || *p != '"' || !out || cap < 1) return false;
+    char utf8[8192]; size_t used = 0; ++p;
+    while (*p && *p != '"') {
+        unsigned cp = (unsigned char)*p++;
+        if (cp != '\\\\') {
+            if (used + 1 >= sizeof(utf8)) break;
+            utf8[used++] = (char)cp;
+            continue;
+        }
+        char esc = *p++;
+        if (!esc) return false;
+        if (esc == '"' || esc == '\\\\' || esc == '/') cp = (unsigned char)esc;
+        else if (esc == 'b') cp = '\\b';
+        else if (esc == 'f') cp = '\\f';
+        else if (esc == 'n') cp = '\\n';
+        else if (esc == 'r') cp = '\\r';
+        else if (esc == 't') cp = '\\t';
+        else if (esc == 'u') {
+            bool ok = false; cp = td_hex4(p, &ok); if (!ok) return false; p += 4;
+            if (cp >= 0xd800 && cp <= 0xdbff && p[0] == '\\\\' && p[1] == 'u') {
+                bool ok2 = false; unsigned low = td_hex4(p + 2, &ok2);
+                if (ok2 && low >= 0xdc00 && low <= 0xdfff) {
+                    cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00); p += 6;
+                }
+            }
+        } else return false;
+        if (cp < 0x20 && cp != '\\n' && cp != '\\r' && cp != '\\t') return false;
+        if (!td_utf8(cp, utf8, sizeof(utf8), &used)) break;
+    }
+    if (*p != '"') return false;
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, (int)used, out, (int)cap - 1);
+    if (n < 0) return false;
+    out[n] = 0;
+    return true;
+}
+static double td_number(const char *p, double fallback) {
+    if (!p) return fallback;
+    p = td_ws(p);
+    char *end = NULL;
+    double value = strtod(p, &end);
+    return end == p ? fallback : value;
+}
+static int td_find_node(const ocr_view_t *v, const wchar_t *id) {
+    for (unsigned i = 0; i < v->node_count; ++i)
+        if (wcscmp(v->nodes[i].id, id) == 0) return (int)i;
+    return -1;
+}
+static bool td_parse_diagram(ocr_view_t *v) {
+    if (!v || !v->text || !v->len) return false;
+    v->diagram_title[0] = 0; v->diagram_summary[0] = 0;
+    const char *title = td_prop(v->text, "title");
+    const char *summary = td_prop(v->text, "summary");
+    if (title) td_decode(title, v->diagram_title, ARRAYSIZE(v->diagram_title));
+    if (summary) td_decode(summary, v->diagram_summary, ARRAYSIZE(v->diagram_summary));
+    const char *nodes = td_prop(v->text, "nodes");
+    if (!nodes || *td_ws(nodes) != '[') return false;
+    const char *p = td_ws(nodes) + 1;
+    while (v->node_count < ARRAYSIZE(v->nodes)) {
+        p = td_ws(p);
+        if (*p == ']') break;
+        if (!*p) return false;
+        const char *next = td_skip(p);
+        if (!next) return false;
+        if (*p == '{') {
+            unsigned i = v->node_count;
+            if (!td_decode(td_prop(p, "id"), v->nodes[i].id, ARRAYSIZE(v->nodes[i].id)))
+                _snwprintf(v->nodes[i].id, ARRAYSIZE(v->nodes[i].id) - 1, L"node-%u", i + 1);
+            if (!td_decode(td_prop(p, "label"), v->nodes[i].label, ARRAYSIZE(v->nodes[i].label)))
+                lstrcpynW(v->nodes[i].label, L"(unlabeled)", ARRAYSIZE(v->nodes[i].label));
+            if (!td_decode(td_prop(p, "shape"), v->nodes[i].shape, ARRAYSIZE(v->nodes[i].shape)))
+                lstrcpynW(v->nodes[i].shape, L"round_rect", ARRAYSIZE(v->nodes[i].shape));
+            v->nodes[i].x = td_number(td_prop(p, "x"), -1);
+            v->nodes[i].y = td_number(td_prop(p, "y"), -1);
+            if (v->nodes[i].x < 0 || v->nodes[i].x > 1 || v->nodes[i].y < 0 || v->nodes[i].y > 1) {
+                v->nodes[i].x = ((i % 5) + 0.5) / 5.0;
+                v->nodes[i].y = ((i / 5) % 5 + 0.5) / 5.0;
+            }
+            ++v->node_count;
+        }
+        p = td_ws(next);
+        if (*p == ',') { ++p; continue; }
+        if (*p == ']') break;
+        return false;
+    }
+    if (!v->node_count) return false;
+    bool same = true;
+    for (unsigned i = 1; i < v->node_count; ++i)
+        if (fabs(v->nodes[i].x - v->nodes[0].x) > 0.001 || fabs(v->nodes[i].y - v->nodes[0].y) > 0.001) same = false;
+    if (same && v->node_count > 1) for (unsigned i = 0; i < v->node_count; ++i) {
+        v->nodes[i].x = ((i % 5) + 0.5) / 5.0;
+        v->nodes[i].y = ((i / 5) % 5 + 0.5) / 5.0;
+    }
+    const char *edges = td_prop(v->text, "edges");
+    if (edges && *td_ws(edges) == '[') {
+        p = td_ws(edges) + 1;
+        while (v->edge_count < ARRAYSIZE(v->edges)) {
+            p = td_ws(p);
+            if (*p == ']') break;
+            if (!*p) return false;
+            const char *next = td_skip(p);
+            if (!next) return false;
+            if (*p == '{') {
+                unsigned i = v->edge_count;
+                bool a = td_decode(td_prop(p, "from"), v->edges[i].from, ARRAYSIZE(v->edges[i].from));
+                bool b = td_decode(td_prop(p, "to"), v->edges[i].to, ARRAYSIZE(v->edges[i].to));
+                if (a && b && td_find_node(v, v->edges[i].from) >= 0 && td_find_node(v, v->edges[i].to) >= 0) {
+                    td_decode(td_prop(p, "label"), v->edges[i].label, ARRAYSIZE(v->edges[i].label));
+                    td_decode(td_prop(p, "direction"), v->edges[i].direction, ARRAYSIZE(v->edges[i].direction));
+                    ++v->edge_count;
+                }
+            }
+            p = td_ws(next);
+            if (*p == ',') { ++p; continue; }
+            if (*p == ']') break;
+            return false;
+        }
+    }
+    return true;
+}
+static RECT td_node_rect(const ocr_view_t *v, unsigned i, RECT area) {
+    const int width = 180, height = 68;
+    int aw = max(1, area.right - area.left - width - 32);
+    int ah = max(1, area.bottom - area.top - height - 32);
+    int cx = area.left + 16 + (int)(v->nodes[i].x * aw) + width / 2;
+    int cy = area.top + 16 + (int)(v->nodes[i].y * ah) + height / 2;
+    return (RECT){cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2};
+}
+static void td_arrow(HDC dc, POINT a, POINT b, COLORREF color) {
+    int dx = b.x - a.x, dy = b.y - a.y;
+    double len = sqrt((double)dx * dx + (double)dy * dy);
+    if (len < 1) return;
+    double ux = dx / len, uy = dy / len;
+    POINT tri[3] = { b,
+        {(LONG)(b.x - ux * 13 - uy * 6), (LONG)(b.y - uy * 13 + ux * 6)},
+        {(LONG)(b.x - ux * 13 + uy * 6), (LONG)(b.y - uy * 13 - ux * 6)} };
+    HBRUSH brush = CreateSolidBrush(color); HPEN pen = CreatePen(PS_SOLID, 1, color);
+    HGDIOBJ oldp = SelectObject(dc, pen), oldb = SelectObject(dc, brush);
+    Polygon(dc, tri, 3);
+    SelectObject(dc, oldp); SelectObject(dc, oldb); DeleteObject(pen); DeleteObject(brush);
+}
+static void td_edge_draw(HDC dc, const ocr_view_t *v, const RECT *rects, unsigned i, COLORREF color) {
+    int a = td_find_node(v, v->edges[i].from), b = td_find_node(v, v->edges[i].to);
+    if (a < 0 || b < 0 || a == b) return;
+    RECT ra = rects[a], rb = rects[b];
+    POINT ca = {(ra.left + ra.right) / 2, (ra.top + ra.bottom) / 2};
+    POINT cb = {(rb.left + rb.right) / 2, (rb.top + rb.bottom) / 2};
+    bool backwards = wcscmp(v->edges[i].direction, L"backward") == 0;
+    bool both = wcscmp(v->edges[i].direction, L"both") == 0;
+    if (backwards) { POINT t = ca; ca = cb; cb = t; RECT tr = ra; ra = rb; rb = tr; }
+    int dx = cb.x - ca.x, dy = cb.y - ca.y;
+    double norm = sqrt((double)dx * dx + (double)dy * dy);
+    if (norm < 1) return;
+    double fa = min((double)(ra.right-ra.left)/2.0/max(1.0,fabs(dx)),
+                    (double)(ra.bottom-ra.top)/2.0/max(1.0,fabs(dy)));
+    double fb = min((double)(rb.right-rb.left)/2.0/max(1.0,fabs(dx)),
+                    (double)(rb.bottom-rb.top)/2.0/max(1.0,fabs(dy)));
+    POINT start = {(LONG)(ca.x + dx*fa),(LONG)(ca.y + dy*fa)};
+    POINT end = {(LONG)(cb.x - dx*fb),(LONG)(cb.y - dy*fb)};
+    HPEN pen=CreatePen(PS_SOLID,2,color), old=(HPEN)SelectObject(dc,pen);
+    MoveToEx(dc,start.x,start.y,NULL); LineTo(dc,end.x,end.y);
+    SelectObject(dc,old); DeleteObject(pen);
+    if (wcscmp(v->edges[i].direction,L"none") != 0) td_arrow(dc,start,end,color);
+    if (both) td_arrow(dc,end,start,color);
+    if (v->edges[i].label[0]) {
+        int mx=(start.x+end.x)/2,my=(start.y+end.y)/2;
+        RECT label={mx-70,my-14,mx+70,my+14};
+        SetBkMode(dc,OPAQUE); SetBkColor(dc,v->dark?RGB(34,34,34):RGB(255,255,255));
+        SetTextColor(dc,color);
+        DrawTextW(dc,v->edges[i].label,-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+        SetBkMode(dc,TRANSPARENT);
+    }
+}
+static void td_diagram_draw(ocr_view_t *v, HDC dc, RECT client) {
+    const int gap=ocr_px(v,14), toolbar=ocr_px(v,44);
+    RECT footer={client.left,client.bottom-toolbar,client.right,client.bottom};
+    SetDCBrushColor(dc,v->dark?RGB(44,44,44):RGB(243,243,243));
+    FillRect(dc,&footer,GetStockObject(DC_BRUSH));
+    SetBkMode(dc,TRANSPARENT); SetTextColor(dc,v->dark?RGB(241,241,241):RGB(33,33,33));
+    SelectObject(dc,v->font);
+    RECT title={client.left+gap,client.top+gap,client.right-gap,client.top+ocr_px(v,36)};
+    if (v->diagram_title[0]) DrawTextW(dc,v->diagram_title,-1,&title,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+    RECT summary={client.left+gap,client.top+ocr_px(v,42),client.right-gap,client.top+ocr_px(v,104)};
+    if (v->diagram_summary[0]) DrawTextW(dc,v->diagram_summary,-1,&summary,DT_LEFT|DT_TOP|DT_WORDBREAK|DT_END_ELLIPSIS);
+    RECT area={client.left+gap,client.top+ocr_px(v,112),client.right-gap,client.bottom-toolbar-gap};
+    RECT rects[128]; for(unsigned i=0;i<v->node_count;++i) rects[i]=td_node_rect(v,i,area);
+    COLORREF edge=v->dark?RGB(178,195,211):RGB(80,94,109);
+    for(unsigned i=0;i<v->edge_count;++i) td_edge_draw(dc,v,rects,i,edge);
+    COLORREF outline=v->dark?RGB(101,160,210):RGB(46,105,156);
+    COLORREF fill=v->dark?RGB(49,65,80):RGB(231,242,252);
+    HPEN pen=CreatePen(PS_SOLID,2,outline); HBRUSH brush=CreateSolidBrush(fill);
+    HGDIOBJ oldp=SelectObject(dc,pen),oldb=SelectObject(dc,brush);
+    for(unsigned i=0;i<v->node_count;++i){
+        RECT r=rects[i]; const wchar_t *shape=v->nodes[i].shape;
+        if(wcscmp(shape,L"ellipse")==0) Ellipse(dc,r.left,r.top,r.right,r.bottom);
+        else if(wcscmp(shape,L"diamond")==0){
+            POINT pts[4]={{(r.left+r.right)/2,r.top},{r.right,(r.top+r.bottom)/2},
+                           {(r.left+r.right)/2,r.bottom},{r.left,(r.top+r.bottom)/2}};
+            Polygon(dc,pts,4);
+        } else RoundRect(dc,r.left,r.top,r.right,r.bottom,ocr_px(v,12),ocr_px(v,12));
+        RECT label={r.left+8,r.top+5,r.right-8,r.bottom-5};
+        SetTextColor(dc,v->dark?RGB(247,247,247):RGB(25,35,45));
+        DrawTextW(dc,v->nodes[i].label,-1,&label,DT_CENTER|DT_VCENTER|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
+    }
+    SelectObject(dc,oldp); SelectObject(dc,oldb); DeleteObject(pen); DeleteObject(brush);
+}
+typedef struct { char *data; size_t length, capacity; bool failed; } td_svg_t;
+static void td_svg_add(td_svg_t *s,const char *text){
+    if(!s||!text||s->failed)return; size_t n=strlen(text);
+    if(n>s->capacity-s->length-1){s->failed=true;return;}
+    memcpy(s->data+s->length,text,n);s->length+=n;s->data[s->length]=0;
+}
+static void td_svg_format(td_svg_t *s,const char *fmt,...){
+    if(!s||s->failed)return;va_list args;va_start(args,fmt);
+    int n=vsnprintf(s->data+s->length,s->capacity-s->length,fmt,args);va_end(args);
+    if(n<0||(size_t)n>=s->capacity-s->length){s->failed=true;return;}s->length+=(size_t)n;
+}
+static void td_svg_text(td_svg_t *s,const wchar_t *wide){
+    if(!wide||!*wide||s->failed)return;
+    int n=WideCharToMultiByte(CP_UTF8,0,wide,-1,NULL,0,NULL,NULL);
+    if(n<=0||n>8192){s->failed=true;return;}
+    char *utf8=malloc((size_t)n);if(!utf8){s->failed=true;return;}
+    WideCharToMultiByte(CP_UTF8,0,wide,-1,utf8,n,NULL,NULL);
+    for(const unsigned char *p=(const unsigned char*)utf8;*p&&!s->failed;++p){
+        char ch[2]={(char)*p,0};
+        switch(*p){case '&':td_svg_add(s,"&amp;");break;case '<':td_svg_add(s,"&lt;");break;
+        case '>':td_svg_add(s,"&gt;");break;case '"':td_svg_add(s,"&quot;");break;
+        case '\\'':td_svg_add(s,"&apos;");break;case '\\r':break;default:td_svg_add(s,ch);break;}
+    }
+    free(utf8);
+}
+static char *td_build_svg(const ocr_view_t *v,size_t *length){
+    td_svg_t s={0};s.capacity=4u*1024u*1024u;s.data=malloc(s.capacity);
+    if(!s.data)return NULL;s.data[0]=0;
+    td_svg_add(&s,"<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?>\\n<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"1200\\" height=\\"800\\" viewBox=\\"0 0 1200 800\\">\\n");
+    td_svg_add(&s,"<defs><marker id=\\"arrow\\" markerWidth=\\"10\\" markerHeight=\\"8\\" refX=\\"9\\" refY=\\"4\\" orient=\\"auto\\"><path d=\\"M0,0 L10,4 L0,8 Z\\" fill=\\"#526273\\"/></marker></defs><rect width=\\"1200\\" height=\\"800\\" fill=\\"#ffffff\\"/>\\n");
+    td_svg_add(&s,"<text x=\\"40\\" y=\\"48\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"28\\" font-weight=\\"600\\">");td_svg_text(&s,v->diagram_title);td_svg_add(&s,"</text>\\n");
+    td_svg_add(&s,"<text x=\\"40\\" y=\\"82\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"16\\" fill=\\"#405060\\">");td_svg_text(&s,v->diagram_summary);td_svg_add(&s,"</text>\\n");
+    RECT area={40,150,1160,760},rects[128];for(unsigned i=0;i<v->node_count;++i)rects[i]=td_node_rect(v,i,area);
+    for(unsigned i=0;i<v->edge_count;++i){
+        int a=td_find_node(v,v->edges[i].from),b=td_find_node(v,v->edges[i].to);if(a<0||b<0||a==b)continue;
+        RECT ra=rects[a],rb=rects[b];int x1=(ra.left+ra.right)/2,y1=(ra.top+ra.bottom)/2,x2=(rb.left+rb.right)/2,y2=(rb.top+rb.bottom)/2;
+        bool back=wcscmp(v->edges[i].direction,L"backward")==0,both=wcscmp(v->edges[i].direction,L"both")==0;
+        if(back){int tx=x1,ty=y1;x1=x2;y1=y2;x2=tx;y2=ty;}
+        const wchar_t *dir=v->edges[i].direction;
+        td_svg_format(&s,"<path d=\\"M %d %d L %d %d\\" fill=\\"none\\" stroke=\\"#526273\\" stroke-width=\\"2\\"%s%s/>\\n",
+            x1,y1,x2,y2,wcscmp(dir,L"none")==0?"":" marker-end=\\"url(#arrow)\\"",both?" marker-start=\\"url(#arrow)\\"":"");
+        if(v->edges[i].label[0]){td_svg_format(&s,"<text x=\\"%d\\" y=\\"%d\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"13\\" text-anchor=\\"middle\\" fill=\\"#334455\\">",(x1+x2)/2,(y1+y2)/2-6);td_svg_text(&s,v->edges[i].label);td_svg_add(&s,"</text>\\n");}
+    }
+    for(unsigned i=0;i<v->node_count;++i){
+        RECT r=rects[i];const wchar_t *shape=v->nodes[i].shape;
+        if(wcscmp(shape,L"ellipse")==0)td_svg_format(&s,"<ellipse cx=\\"%d\\" cy=\\"%d\\" rx=\\"90\\" ry=\\"34\\" fill=\\"#e7f2fc\\" stroke=\\"#2e699c\\" stroke-width=\\"2\\"/>\\n",(r.left+r.right)/2,(r.top+r.bottom)/2);
+        else if(wcscmp(shape,L"diamond")==0)td_svg_format(&s,"<polygon points=\\"%d,%d %d,%d %d,%d %d,%d\\" fill=\\"#e7f2fc\\" stroke=\\"#2e699c\\" stroke-width=\\"2\\"/>\\n",(r.left+r.right)/2,r.top,r.right,(r.top+r.bottom)/2,(r.left+r.right)/2,r.bottom,r.left,(r.top+r.bottom)/2);
+        else td_svg_format(&s,"<rect x=\\"%d\\" y=\\"%d\\" width=\\"180\\" height=\\"68\\" rx=\\"12\\" fill=\\"#e7f2fc\\" stroke=\\"#2e699c\\" stroke-width=\\"2\\"/>\\n",r.left,r.top);
+        td_svg_format(&s,"<text x=\\"%d\\" y=\\"%d\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"15\\" text-anchor=\\"middle\\" dominant-baseline=\\"middle\\" fill=\\"#19232d\\">",(r.left+r.right)/2,(r.top+r.bottom)/2);
+        td_svg_text(&s,v->nodes[i].label);td_svg_add(&s,"</text>\\n");
+    }
+    td_svg_add(&s,"</svg>\\n");
+    if(s.failed){free(s.data);return NULL;}*length=s.length;return s.data;
+}
+static void td_save_svg(ocr_view_t *v){
+    if(!v||!v->diagram||!v->node_count)return;size_t len=0;char *svg=td_build_svg(v,&len);
+    if(!svg){MessageBeep(MB_ICONWARNING);return;}
+    wchar_t path[MAX_PATH]=L"Trimp_diagram.svg";OPENFILENAMEW ofn={0};
+    ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=v->hwnd;ofn.lpstrFilter=L"SVG vector image (*.svg)\\0*.svg\\0\\0";
+    ofn.lpstrDefExt=L"svg";ofn.lpstrFile=path;ofn.nMaxFile=ARRAYSIZE(path);
+    ofn.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    if(GetSaveFileNameW(&ofn)){if(ocr_write_export(path,svg,len,false))win_command_notice(path);else MessageBeep(MB_ICONWARNING);}
+    else if(CommDlgExtendedError())MessageBeep(MB_ICONWARNING);free(svg);
+}
+static void td_save_json(ocr_view_t *v){
+    if(!v)return;const char *json=v->export_text?v->export_text:v->text;
+    size_t len=v->export_text?v->export_len:v->len;if(!json||!len)return;
+    wchar_t path[MAX_PATH]=L"Trimp_diagram.json";OPENFILENAMEW ofn={0};
+    ofn.lStructSize=sizeof(ofn);ofn.hwndOwner=v->hwnd;ofn.lpstrFilter=L"JSON graph (*.json)\\0*.json\\0\\0";
+    ofn.lpstrDefExt=L"json";ofn.lpstrFile=path;ofn.nMaxFile=ARRAYSIZE(path);
+    ofn.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    if(GetSaveFileNameW(&ofn)){if(ocr_write_export(path,json,len,false))win_command_notice(path);else MessageBeep(MB_ICONWARNING);}
+    else if(CommDlgExtendedError())MessageBeep(MB_ICONWARNING);
+}
+'''
+    replace(root, "src/platform/windows/win_io.c", "static int ocr_tabs(ocr_view_t *v, const wchar_t *text) {",
+            diagram_view_impl + "\\nstatic int ocr_tabs(ocr_view_t *v, const wchar_t *text) {", 1)
+    replace(root, "src/platform/windows/win_io.c", "#include <stdio.h>", "#include <stdio.h>\n#include <stdarg.h>\n#include <math.h>", 1)
+    replace(root, "src/platform/windows/win_io.c", "enum { OCR_EDIT = 1000, OCR_COPY, OCR_TABLE, OCR_MD };", "enum { OCR_EDIT = 1000, OCR_COPY, OCR_TABLE, OCR_MD, OCR_SAVE, OCR_JSON };", 1)
     replace(root, "src/platform/windows/win_io.c",
             "    int w = max(1, min(ocr_px(v, 84), (r.right - 5 * gap) / 4));\n    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap) };\n    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD };",
             "    int w = max(1, min(ocr_px(v, 76), (r.right - 5 * gap) / 4));\n    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap), w };\n    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD, OCR_SAVE };", 1)
