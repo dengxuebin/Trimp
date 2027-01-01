@@ -693,6 +693,8 @@ pub export fn snip_core_prefs_field_text() callconv(.c) [*:0]const u8 {
         .trimp_server_path => @ptrCast(&state.cfg.trimp_llama_server),
         .trimp_model_path => @ptrCast(&state.cfg.trimp_vl_model),
         .trimp_mmproj_path => @ptrCast(&state.cfg.trimp_vl_mmproj),
+        .trimp_diagram_model_path => @ptrCast(&state.cfg.trimp_diagram_model),
+        .trimp_diagram_mmproj_path => @ptrCast(&state.cfg.trimp_diagram_mmproj),
         else => "",
     };
 }
@@ -703,6 +705,8 @@ pub export fn snip_core_trimp_ocr_path(which: u32) callconv(.c) [*:0]const u8 {
         0 => @ptrCast(&state.cfg.trimp_llama_server),
         1 => @ptrCast(&state.cfg.trimp_vl_model),
         2 => @ptrCast(&state.cfg.trimp_vl_mmproj),
+        3 => @ptrCast(&state.cfg.trimp_diagram_model),
+        4 => @ptrCast(&state.cfg.trimp_diagram_mmproj),
         else => "",
     };
 }
@@ -714,6 +718,8 @@ pub export fn snip_core_set_trimp_ocr_path(field: u32, utf8: [*:0]const u8) call
         34 => &state.cfg.trimp_llama_server,
         35 => &state.cfg.trimp_vl_model,
         36 => &state.cfg.trimp_vl_mmproj,
+        37 => &state.cfg.trimp_diagram_model,
+        38 => &state.cfg.trimp_diagram_mmproj,
         else => return false,
     };
     if (!config.Config.set_text(dest, value)) return false;
