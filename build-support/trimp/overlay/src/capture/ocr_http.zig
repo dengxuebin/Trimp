@@ -123,7 +123,7 @@ fn diagram_number(value: ?std.json.Value) ?f64 {
 
 fn diagram_append_integer(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: anytype) !void {
     const info = @typeInfo(@TypeOf(value));
-    const signed = switch (info) {
+    const signed = comptime switch (info) {
         .int => |integer| integer.signedness == .signed,
         else => @compileError("diagram SVG integer formatter accepts only integers"),
     };
@@ -198,7 +198,7 @@ fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptim
         argument_index += 1;
         format_pos = close + 1;
     }
-    if (argument_index != args.len) return error.DiagramFormatArgumentMismatch;
+    if (argument_index != std.meta.fields(@TypeOf(args)).len) return error.DiagramFormatArgumentMismatch;
 }
 
 fn diagram_escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, source: []const u8) !void {
