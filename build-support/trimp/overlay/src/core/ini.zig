@@ -15,6 +15,7 @@ const bom = "\xef\xbb\xbf";
 
 const languages = [_]Text{ "auto", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es" };
 const ocr_engines = [_]Text{ "tiny", "small", "korean", "system", "umi", "space", "vision", "trimp-vl" };
+const trimp_vl_tasks = [_]Text{ "auto", "table", "formula", "diagram" };
 const themes = [_]Text{ "auto", "light", "dark" };
 const detects = [_]Text{ "controls", "windows", "elements" };
 const formats = config.RecFormat.names;
@@ -88,6 +89,7 @@ const Key = enum(u8) {
     ocr_accurate,
     ocr_enabled,
     ocr_preserve_table,
+    trimp_vl_task,
     trimp_llama_server,
     trimp_vl_model,
     trimp_vl_mmproj,
@@ -226,7 +228,7 @@ fn available(id: usize) bool {
     const key: Key = @fromBackingInt(@intCast(id));
     return switch (key) {
         .rec_dir, .rec_previous, .rec_format, .rec_hdr, .rec_fps, .rec_quality, .rec_kbps, .rec_countdown, .rec_border, .rec_cursor, .rec_audio, .rec_click_fx, .rec_toolbar, .rec_include_toolbar => features.record,
-        .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table, .trimp_llama_server, .trimp_vl_model, .trimp_vl_mmproj => features.ocr,
+        .ocr_engine, .umi_ocr_address, .ocr_accurate, .ocr_language, .ocr_enabled, .ocr_preserve_table, .trimp_vl_task, .trimp_llama_server, .trimp_vl_model, .trimp_vl_mmproj => features.ocr,
         .mcp_enabled => features.mcp,
         .auto_update => features.update,
         else => true,
@@ -302,6 +304,7 @@ fn apply(cfg: *Config, id: u8, value: Text, preview: bool) void {
             }
         },
         .ocr_engine => cfg.ocr_engine = choice(value, &ocr_engines, preview) orelse return,
+        .trimp_vl_task => cfg.trimp_vl_task = choice(value, &trimp_vl_tasks, preview) orelse return,
         .ocr_language => cfg.ocr_language = choice(value, &languages, preview) orelse return,
         .detect => cfg.detect_mode = @fromBackingInt(choice(value, &detects, preview) orelse return),
         .capture => cfg.capture_gdi = if (preview) boolean(value, true) else eq(value, "gdi"),
@@ -403,6 +406,7 @@ fn render(cfg: *const Config, id: usize, buf: *[32]u8) ?Text {
         .exit_ask => digit(@backingInt(cfg.exit_ask) & 1 != 0),
         .exit_ask_right => digit(@backingInt(cfg.exit_ask) & 2 != 0),
         .ocr_engine => ocr_engines[cfg.ocr_engine],
+        .trimp_vl_task => trimp_vl_tasks[cfg.trimp_vl_task],
         .umi_ocr_address => if (!@import("features").ocr or eq(cfg.umi_ocr_address.slice(), config.UmiAddress.default_text)) null else cfg.umi_ocr_address.slice(),
         .trimp_llama_server => std.mem.sliceTo(&cfg.trimp_llama_server, 0),
         .trimp_vl_model => std.mem.sliceTo(&cfg.trimp_vl_model, 0),
