@@ -190,7 +190,7 @@ def main() -> int:
     for rel, old, new, n in auto_patches:
         replace(root, rel, old, new, n)
 
-    (root / ".trimp-patched").write_text(BASE_COMMIT + "\\nTrimp portable_standard 0.3.0\\n", encoding="ascii")
+    (root / ".trimp-patched").write_text(BASE_COMMIT + "\nTrimp portable_standard 0.3.0\n", encoding="ascii")
     print("Trimp portable_standard source patch applied.")
     return 0
 
