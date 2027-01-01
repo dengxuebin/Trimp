@@ -187,6 +187,7 @@ static void normalize_vl_output(win_ocr_job_t *job) {
     size_t src_len = job->length;
     if (marked) {
         src += sizeof(marker) - 1;
+        src_len -= sizeof(marker) - 1;
         if (src_len && *src == '\r') { ++src; --src_len; }
         if (src_len && *src == '\n') { ++src; --src_len; }
     } else if (!strstr(job->text, "<fcel>") && !strstr(job->text, "<nl>")) {
