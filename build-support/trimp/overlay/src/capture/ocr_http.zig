@@ -367,18 +367,27 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
                 const pa = diagram_point(nodes[a], a, nodes.len);
                 const pb = diagram_point(nodes[b], b, nodes.len);
                 const direction = diagram_string(diagram_field(edge, "direction"), "forward");
-                if (std.ascii.eqlIgnoreCase(direction, "both") or std.ascii.eqlIgnoreCase(direction, "bidirectional")) {
+                const edge_kind = diagram_string(diagram_field(edge, "kind"), "");
+                const confidence = diagram_number(diagram_field(edge, "confidence")) orelse 1.0;
+                const dash = if (std.ascii.eqlIgnoreCase(edge_kind, "uncertain") or
+                    std.ascii.eqlIgnoreCase(edge_kind, "dashed") or confidence < 0.5)
+                    " stroke-dasharray=\"7 5\"" else "";
+                if (std.ascii.eqlIgnoreCase(direction, "none") or std.ascii.eqlIgnoreCase(direction, "undirected")) {
                     try diagram_append(&out, allocator,
-                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\" marker-start=\"url(#arrow)\" marker-end=\"url(#arrow)\"/>",
-                        .{ pa.x, pa.y, pb.x, pb.y });
+                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\"{s}/>",
+                        .{ pa.x, pa.y, pb.x, pb.y, dash });
+                } else if (std.ascii.eqlIgnoreCase(direction, "both") or std.ascii.eqlIgnoreCase(direction, "bidirectional")) {
+                    try diagram_append(&out, allocator,
+                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\"{s} marker-start=\"url(#arrow)\" marker-end=\"url(#arrow)\"/>",
+                        .{ pa.x, pa.y, pb.x, pb.y, dash });
                 } else if (std.ascii.eqlIgnoreCase(direction, "backward") or std.ascii.eqlIgnoreCase(direction, "reverse")) {
                     try diagram_append(&out, allocator,
-                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\" marker-start=\"url(#arrow)\"/>",
-                        .{ pa.x, pa.y, pb.x, pb.y });
+                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\"{s} marker-start=\"url(#arrow)\"/>",
+                        .{ pa.x, pa.y, pb.x, pb.y, dash });
                 } else {
                     try diagram_append(&out, allocator,
-                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\" marker-end=\"url(#arrow)\"/>",
-                        .{ pa.x, pa.y, pb.x, pb.y });
+                        "<path d=\"M {d} {d} L {d} {d}\" fill=\"none\" stroke=\"#52647a\" stroke-width=\"2.2\"{s} marker-end=\"url(#arrow)\"/>",
+                        .{ pa.x, pa.y, pb.x, pb.y, dash });
                 }
                 const edge_label = diagram_string(diagram_field(edge, "label"), "");
                 if (edge_label.len != 0) {
