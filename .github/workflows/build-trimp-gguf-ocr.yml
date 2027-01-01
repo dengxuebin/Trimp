@@ -6,7 +6,7 @@ on:
       - main
       - feature/structured-ocr-0.3.1
       - feature/diagram-understanding-0.3.3
-      - fix/diagram-vl-diagnostics-0.3.7
+      - fix/diagram-vl-diagnostics-0.3.6
       - fix/diagram-vl-http-diagnostics-0.3.7
       - fix/recognizing-label-0.3.1
   pull_request:
