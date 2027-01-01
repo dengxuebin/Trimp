@@ -764,8 +764,11 @@ static void td_save_json(ocr_view_t *v){
 }"""
     replace(root, "src/platform/windows/win_io.c", layout_old, layout_new, 1)
     replace(root, "src/platform/windows/win_io.c",
-            "            bool copy = (d->CtlID == OCR_COPY || d->CtlID == OCR_SAVE || d->CtlID == OCR_JSON) && !(d->itemState & ODS_DISABLED);",
-            "            bool copy = (d->CtlID == OCR_COPY || d->CtlID == OCR_SAVE) && !(d->itemState & ODS_DISABLED);", 1)
+            "            FillRect(dc, &r, GetStockObject(DC_BRUSH));\\n            r.top = r.bottom - ocr_px(v, 44);",
+            "            FillRect(dc, &r, GetStockObject(DC_BRUSH));\\n            if (v->diagram) { td_diagram_draw(v, dc, r); EndPaint(hwnd, &ps); return 0; }\\n            r.top = r.bottom - ocr_px(v, 44);", 1)
+    replace(root, "src/platform/windows/win_io.c",
+            "            bool copy = d->CtlID == OCR_COPY && !(d->itemState & ODS_DISABLED);",
+            "            bool copy = (d->CtlID == OCR_COPY || d->CtlID == OCR_SAVE || d->CtlID == OCR_JSON) && !(d->itemState & ODS_DISABLED);", 1)
 
     ocr_open_prefix_old = """static void ocr_open(win_context_t *win, win_display_slot_t *slot, snip_rect_t region, const char *text, size_t len) {
     if (!win || !text || len > 16 * 1024 * 1024) return;"""
