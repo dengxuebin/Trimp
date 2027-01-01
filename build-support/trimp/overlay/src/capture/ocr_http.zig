@@ -556,6 +556,15 @@ pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*
     return reply(engine, json[0..size], out[0..capacity], arena.allocator()) catch 0;
 }
 
+test "Diagram VL request exceeds old 2048-byte HTTP metadata headroom" {
+    var out: [8192]u8 = undefined;
+    const png = "Test";
+    const image_base64_size = encoder.calcSize(png.len);
+    const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
+    try std.testing.expect(len > image_base64_size + 2048);
+    try std.testing.expect(len <= image_base64_size + 8192);
+}
+
 test "PaddleOCR-VL encodes text, table, formula and diagram tasks separately" {
     var out: [4096]u8 = undefined;
     const prompts = [_]text{ "@@TRIMP_TEXT@@", "Table Recognition:", "Formula Recognition:", "Diagram Understanding:" };
