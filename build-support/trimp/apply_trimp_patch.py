@@ -349,7 +349,7 @@ static const char *td_string_end(const char *p) {
     if (!p || *p != '"') return NULL;
     ++p;
     while (*p) {
-        if (*p == '\\\\') { if (!p[1]) return NULL; p += 2; continue; }
+        if (*p == '\\') { if (!p[1]) return NULL; p += 2; continue; }
         if (*p++ == '"') return p;
     }
     return NULL;
@@ -440,14 +440,14 @@ static bool td_decode(const char *p, wchar_t *out, size_t cap) {
     char utf8[8192]; size_t used = 0; ++p;
     while (*p && *p != '"') {
         unsigned cp = (unsigned char)*p++;
-        if (cp != '\\\\') {
+        if (cp != '\\') {
             if (used + 1 >= sizeof(utf8)) break;
             utf8[used++] = (char)cp;
             continue;
         }
         char esc = *p++;
         if (!esc) return false;
-        if (esc == '"' || esc == '\\\\' || esc == '/') cp = (unsigned char)esc;
+        if (esc == '"' || esc == '\\' || esc == '/') cp = (unsigned char)esc;
         else if (esc == 'b') cp = '\b';
         else if (esc == 'f') cp = '\f';
         else if (esc == 'n') cp = '\n';
@@ -455,7 +455,7 @@ static bool td_decode(const char *p, wchar_t *out, size_t cap) {
         else if (esc == 't') cp = '\t';
         else if (esc == 'u') {
             bool ok = false; cp = td_hex4(p, &ok); if (!ok) return false; p += 4;
-            if (cp >= 0xd800 && cp <= 0xdbff && p[0] == '\\\\' && p[1] == 'u') {
+            if (cp >= 0xd800 && cp <= 0xdbff && p[0] == '\\' && p[1] == 'u') {
                 bool ok2 = false; unsigned low = td_hex4(p + 2, &ok2);
                 if (ok2 && low >= 0xdc00 && low <= 0xdfff) {
                     cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00); p += 6;
@@ -662,17 +662,17 @@ static void td_svg_text(td_svg_t *s,const wchar_t *wide){
         char ch[2]={(char)*p,0};
         switch(*p){case '&':td_svg_add(s,"&amp;");break;case '<':td_svg_add(s,"&lt;");break;
         case '>':td_svg_add(s,"&gt;");break;case '"':td_svg_add(s,"&quot;");break;
-        case '\\'':td_svg_add(s,"&apos;");break;case '\r':break;default:td_svg_add(s,ch);break;}
+        case '\'':td_svg_add(s,"&apos;");break;case '\r':break;default:td_svg_add(s,ch);break;}
     }
     free(utf8);
 }
 static char *td_build_svg(const ocr_view_t *v,size_t *length){
     td_svg_t s={0};s.capacity=4u*1024u*1024u;s.data=malloc(s.capacity);
     if(!s.data)return NULL;s.data[0]=0;
-    td_svg_add(&s,"<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?>\n<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"1200\\" height=\\"800\\" viewBox=\\"0 0 1200 800\\">\n");
-    td_svg_add(&s,"<defs><marker id=\\"arrow\\" markerWidth=\\"10\\" markerHeight=\\"8\\" refX=\\"9\\" refY=\\"4\\" orient=\\"auto\\"><path d=\\"M0,0 L10,4 L0,8 Z\\" fill=\\"#526273\\"/></marker></defs><rect width=\\"1200\\" height=\\"800\\" fill=\\"#ffffff\\"/>\n");
-    td_svg_add(&s,"<text x=\\"40\\" y=\\"48\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"28\\" font-weight=\\"600\\">");td_svg_text(&s,v->diagram_title);td_svg_add(&s,"</text>\n");
-    td_svg_add(&s,"<text x=\\"40\\" y=\\"82\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"16\\" fill=\\"#405060\\">");td_svg_text(&s,v->diagram_summary);td_svg_add(&s,"</text>\n");
+    td_svg_add(&s,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"800\" viewBox=\"0 0 1200 800\">\n");
+    td_svg_add(&s,"<defs><marker id=\"arrow\" markerWidth=\"10\" markerHeight=\"8\" refX=\"9\" refY=\"4\" orient=\"auto\"><path d=\"M0,0 L10,4 L0,8 Z\" fill=\"#526273\"/></marker></defs><rect width=\"1200\" height=\"800\" fill=\"#ffffff\"/>\n");
+    td_svg_add(&s,"<text x=\"40\" y=\"48\" font-family=\"Segoe UI,Arial,sans-serif\" font-size=\"28\" font-weight=\"600\">");td_svg_text(&s,v->diagram_title);td_svg_add(&s,"</text>\n");
+    td_svg_add(&s,"<text x=\"40\" y=\"82\" font-family=\"Segoe UI,Arial,sans-serif\" font-size=\"16\" fill=\"#405060\">");td_svg_text(&s,v->diagram_summary);td_svg_add(&s,"</text>\n");
     RECT area={40,150,1160,760},rects[128];for(unsigned i=0;i<v->node_count;++i)rects[i]=td_node_rect(v,i,area);
     for(unsigned i=0;i<v->edge_count;++i){
         int a=td_find_node(v,v->edges[i].from),b=td_find_node(v,v->edges[i].to);if(a<0||b<0||a==b)continue;
@@ -680,16 +680,16 @@ static char *td_build_svg(const ocr_view_t *v,size_t *length){
         bool back=wcscmp(v->edges[i].direction,L"backward")==0,both=wcscmp(v->edges[i].direction,L"both")==0;
         if(back){int tx=x1,ty=y1;x1=x2;y1=y2;x2=tx;y2=ty;}
         const wchar_t *dir=v->edges[i].direction;
-        td_svg_format(&s,"<path d=\\"M %d %d L %d %d\\" fill=\\"none\\" stroke=\\"#526273\\" stroke-width=\\"2\\"%s%s/>\n",
-            x1,y1,x2,y2,wcscmp(dir,L"none")==0?"":" marker-end=\\"url(#arrow)\\"",both?" marker-start=\\"url(#arrow)\\"":"");
-        if(v->edges[i].label[0]){td_svg_format(&s,"<text x=\\"%d\\" y=\\"%d\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"13\\" text-anchor=\\"middle\\" fill=\\"#334455\\">",(x1+x2)/2,(y1+y2)/2-6);td_svg_text(&s,v->edges[i].label);td_svg_add(&s,"</text>\n");}
+        td_svg_format(&s,"<path d=\"M %d %d L %d %d\" fill=\"none\" stroke=\"#526273\" stroke-width=\"2\"%s%s/>\n",
+            x1,y1,x2,y2,wcscmp(dir,L"none")==0?"":" marker-end=\"url(#arrow)\"",both?" marker-start=\"url(#arrow)\"":"");
+        if(v->edges[i].label[0]){td_svg_format(&s,"<text x=\"%d\" y=\"%d\" font-family=\"Segoe UI,Arial,sans-serif\" font-size=\"13\" text-anchor=\"middle\" fill=\"#334455\">",(x1+x2)/2,(y1+y2)/2-6);td_svg_text(&s,v->edges[i].label);td_svg_add(&s,"</text>\n");}
     }
     for(unsigned i=0;i<v->node_count;++i){
         RECT r=rects[i];const wchar_t *shape=v->nodes[i].shape;
-        if(wcscmp(shape,L"ellipse")==0)td_svg_format(&s,"<ellipse cx=\\"%d\\" cy=\\"%d\\" rx=\\"90\\" ry=\\"34\\" fill=\\"#e7f2fc\\" stroke=\\"#2e699c\\" stroke-width=\\"2\\"/>\n",(r.left+r.right)/2,(r.top+r.bottom)/2);
-        else if(wcscmp(shape,L"diamond")==0)td_svg_format(&s,"<polygon points=\\"%d,%d %d,%d %d,%d %d,%d\\" fill=\\"#e7f2fc\\" stroke=\\"#2e699c\\" stroke-width=\\"2\\"/>\n",(r.left+r.right)/2,r.top,r.right,(r.top+r.bottom)/2,(r.left+r.right)/2,r.bottom,r.left,(r.top+r.bottom)/2);
-        else td_svg_format(&s,"<rect x=\\"%d\\" y=\\"%d\\" width=\\"180\\" height=\\"68\\" rx=\\"12\\" fill=\\"#e7f2fc\\" stroke=\\"#2e699c\\" stroke-width=\\"2\\"/>\n",r.left,r.top);
-        td_svg_format(&s,"<text x=\\"%d\\" y=\\"%d\\" font-family=\\"Segoe UI,Arial,sans-serif\\" font-size=\\"15\\" text-anchor=\\"middle\\" dominant-baseline=\\"middle\\" fill=\\"#19232d\\">",(r.left+r.right)/2,(r.top+r.bottom)/2);
+        if(wcscmp(shape,L"ellipse")==0)td_svg_format(&s,"<ellipse cx=\"%d\" cy=\"%d\" rx=\"90\" ry=\"34\" fill=\"#e7f2fc\" stroke=\"#2e699c\" stroke-width=\"2\"/>\n",(r.left+r.right)/2,(r.top+r.bottom)/2);
+        else if(wcscmp(shape,L"diamond")==0)td_svg_format(&s,"<polygon points=\"%d,%d %d,%d %d,%d %d,%d\" fill=\"#e7f2fc\" stroke=\"#2e699c\" stroke-width=\"2\"/>\n",(r.left+r.right)/2,r.top,r.right,(r.top+r.bottom)/2,(r.left+r.right)/2,r.bottom,r.left,(r.top+r.bottom)/2);
+        else td_svg_format(&s,"<rect x=\"%d\" y=\"%d\" width=\"180\" height=\"68\" rx=\"12\" fill=\"#e7f2fc\" stroke=\"#2e699c\" stroke-width=\"2\"/>\n",r.left,r.top);
+        td_svg_format(&s,"<text x=\"%d\" y=\"%d\" font-family=\"Segoe UI,Arial,sans-serif\" font-size=\"15\" text-anchor=\"middle\" dominant-baseline=\"middle\" fill=\"#19232d\">",(r.left+r.right)/2,(r.top+r.bottom)/2);
         td_svg_text(&s,v->nodes[i].label);td_svg_add(&s,"</text>\n");
     }
     td_svg_add(&s,"</svg>\n");
@@ -717,7 +717,7 @@ static void td_save_json(ocr_view_t *v){
 }
 '''
     replace(root, "src/platform/windows/win_io.c", "static int ocr_tabs(ocr_view_t *v, const wchar_t *text) {",
-            diagram_view_impl + "\\nstatic int ocr_tabs(ocr_view_t *v, const wchar_t *text) {", 1)
+            diagram_view_impl + "\nstatic int ocr_tabs(ocr_view_t *v, const wchar_t *text) {", 1)
     replace(root, "src/platform/windows/win_io.c", "#include <stdio.h>", "#include <stdio.h>\n#include <stdarg.h>\n#include <math.h>", 1)
     replace(root, "src/platform/windows/win_io.c",
             "    int w = max(1, min(ocr_px(v, 84), (r.right - 5 * gap) / 4));\n    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap) };\n    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD };",
