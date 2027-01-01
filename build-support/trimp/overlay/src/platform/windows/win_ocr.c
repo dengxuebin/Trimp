@@ -542,14 +542,33 @@ bool win_trimp_vl_ensure_server(void) {
     return false;
 }
 
+static bool mark_diagram_json(win_ocr_job_t *job) {
+    static const char marker[] = "@@TRIMP_DIAGRAM_JSON@@\n";
+    if (!job || !job->text || !job->length) return false;
+    size_t prefix = sizeof(marker) - 1;
+    if (job->length > SIZE_MAX - prefix - 1) return false;
+    char *combined = malloc(prefix + job->length + 1);
+    if (!combined) return false;
+    memcpy(combined, marker, prefix);
+    memcpy(combined + prefix, job->text, job->length);
+    combined[prefix + job->length] = 0;
+    free(job->text);
+    job->text = combined;
+    job->length += prefix;
+    return true;
+}
+
 static void CALLBACK ocr_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
     (void)instance;
     win_ocr_job_t *job = (win_ocr_job_t *)context;
     HWND daemon = job->daemon;
     job->status = job->options.engine == SNIP_OCR_SYSTEM ? system_recognize(job) :
                   job->options.engine >= SNIP_OCR_UMI ? online_recognize(job) : run_offline(job);
-    if (job->options.engine == SNIP_OCR_TRIMP_VL && SUCCEEDED(job->status) && job->length)
-        normalize_vl_output(job);
+    if (job->options.engine == SNIP_OCR_TRIMP_VL && SUCCEEDED(job->status) && job->length) {
+        if (job->options.reserved == 3) {
+            if (!mark_diagram_json(job)) job->status = E_OUTOFMEMORY;
+        } else normalize_vl_output(job);
+    }
     if (job->options.engine == SNIP_OCR_SMALL && (FAILED(job->status) || small_result_needs_vl(job))) {
         char *small_text = job->text;
         size_t small_length = job->length;
