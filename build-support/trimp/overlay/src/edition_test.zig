@@ -46,7 +46,8 @@ test "1.x preferences and unrecognized data survive a save in every edition" {
     try equal("F7", cfg.effective_key(null, @backingInt(config.HotkeySlot.save_window)));
     try equal("F8", cfg.effective_key(null, @backingInt(config.HotkeySlot.long_shot)));
     try equal(if (features.record) "Ctrl+F9" else "None", cfg.effective_key(null, @backingInt(config.HotkeySlot.record)));
-    try equal(if (features.ocr) "F6" else "None", cfg.effective_key(null, @backingInt(config.HotkeySlot.ocr)));
+    const trimp = std.mem.eql(u8, @import("features").edition, "portable_standard");
+    try equal(if (features.ocr and !trimp) "F6" else "None", cfg.effective_key(null, @backingInt(config.HotkeySlot.ocr)));
     if (features.record) try expect(cfg.rec_format == .gif and cfg.rec_audio == 2 and config.RECORD_FPS[cfg.rec_fps_index] == 30);
     try expect(cfg.auto_update == features.update);
 
