@@ -83,7 +83,7 @@ click_to_copy_esc_to	Click to copy / Esc to exit	单击复制 / Esc 退出	點�
 copy	Copy	复制	複製	コピー	복사	Copier	Kopieren	Copiar
 save	Save	保存	儲存	保存	저장	Enregistrer	Speichern	Guardar
 # only ocr
-recognize_text	Recognize text	识别文字	辨識文字	文字を読み取る	텍스트 인식	Reconnaître le texte	Text erkennen	Reconocer texto
+recognize_text	Recognizing	识别文字	辨識文字	文字を読み取る	텍스트 인식	Reconnaître le texte	Text erkennen	Reconocer texto
 copy_text	Copy text	识别并复制文字	辨識並複製文字	文字をコピー	텍스트 복사	Copier le texte	Text kopieren	Copiar texto
 # only shared
 ui_cancel	Cancel	取消	取消	キャンセル	취소	Annuler	Abbrechen	Cancelar
