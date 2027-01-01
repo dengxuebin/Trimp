@@ -194,7 +194,6 @@ fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptim
         argument_index += 1;
         format_pos = end_marker + 1;
     }
-    if (argument_index != @typeInfo(@TypeOf(args)).@"struct".fields.len) return error.DiagramFormatArgumentMismatch;
 }
 
 fn diagram_escape(out: *std.ArrayList(u8), allocator: std.mem.Allocator, source: []const u8) !void {
