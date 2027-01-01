@@ -384,7 +384,7 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
                 if (edge_label.len != 0) {
                     try diagram_append(&out, allocator,
                         "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"13\" fill=\"#46566b\">",
-                        .{ (pa.x + pb.x) / 2, (pa.y + pb.y) / 2 - 8 });
+                        .{ @divTrunc(pa.x + pb.x, 2), @divTrunc(pa.y + pb.y, 2) - 8 });
                     try diagram_escape(&out, allocator, edge_label);
                     try out.appendSlice(allocator, "</text>");
                 }
