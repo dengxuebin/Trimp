@@ -225,11 +225,11 @@ test "OCR providers preserve explicit model, language and precision across upgra
     var cfg = config.Config{};
     ini.parse(&cfg, original);
     const trimp = std.mem.eql(u8, @import("features").edition, "portable_standard");
-    try expect(cfg.ocr_engine == @as(@TypeOf(cfg.ocr_engine), if (trimp) 7 else 0) and cfg.ocr_language == 0);
+    try expect(cfg.ocr_engine == @as(@TypeOf(cfg.ocr_engine), if (trimp) 1 else 0) and cfg.ocr_language == 0);
     if (trimp) {
         var legacy = config.Config{};
         ini.parse(&legacy, "[sniplite]\nocr_engine=small\n");
-        try expect(legacy.ocr_engine == 7);
+        try expect(legacy.ocr_engine == 1);
         var current = config.Config{};
         ini.parse(&current, "[trimp]\nocr_engine=small\ntrimp_vl_model=D:\\software\\Trimp\\models\\vision.gguf\n");
         try expect(current.ocr_engine == 1);
@@ -251,40 +251,25 @@ test "only cloud OCR offers a key field and provider switching isolates credenti
     if (!@import("features").ocr) return;
     const trimp = std.mem.eql(u8, @import("features").edition, "portable_standard");
     if (trimp) {
-        for ([_]u8{ 1, 7 }) |engine| {
-            var cfg = config.Config{ .ocr_engine = engine };
-            var ui = Prefs{ .active_page = 5, .ocr_state = if (engine == 7) 4 else 1 };
-            ui.layout(&cfg, &.{}, 714, 575, 1);
-            const field = ui.native_field_rect();
-            if (engine == 7) {
-                try expect(ui.field == .trimp_server_path);
-                try expect(field.width() > 100 and field.height() > 0);
-            } else {
-                try expect(ui.field == .none and field.is_empty());
+        // Trimp always starts with Small and never exposes manual engine/task selectors.
+        var cfg = config.Config{ .ocr_engine = 1 };
+        var ui = Prefs{ .active_page = 5, .ocr_state = 1 };
+        ui.layout(&cfg, &.{}, 714, 575, 1);
+        const field = ui.native_field_rect();
+        try expect(ui.field == .trimp_server_path);
+        try expect(field.width() > 100 and field.height() > 0);
+        var saw_paths = false;
+        for (ui.widgets[0..ui.widget_count]) |widget| {
+            if (widget.id == .ocr_engine or widget.id == .ocr_model) {
+                return error.TrimpMustNotExposeManualOCREngineOrTask;
+            } else if (widget.id == .trimp_path_target) {
+                try expect(widget.choices.len == 3);
+                saw_paths = true;
+            } else if (widget.id == .ocr_language or widget.id == .clear_ocr_key) {
+                return error.TrimpMustNotExposeCloudOCRSettings;
             }
-            var saw_engine = false;
-            var saw_task = false;
-            var saw_paths = false;
-            for (ui.widgets[0..ui.widget_count]) |widget| {
-                if (widget.id == .ocr_engine) {
-                    try expect(widget.choices.len == 2 and widget.choice_idx == @as(@TypeOf(widget.choice_idx), if (engine == 7) 1 else 0));
-                    try equal("PP-OCRv6 Small", widget.choices[0]);
-                    try equal("PaddleOCR-VL (GGUF)", widget.choices[1]);
-                    saw_engine = true;
-                } else if (widget.id == .ocr_model) {
-                    try expect(engine == 7 and widget.choices.len == 2);
-                    saw_task = true;
-                } else if (widget.id == .trimp_path_target) {
-                    try expect(engine == 7 and widget.choices.len == 3);
-                    saw_paths = true;
-                } else if (widget.id == .ocr_language or widget.id == .clear_ocr_key) {
-                    return error.TrimpMustNotExposeCloudOCRSettings;
-                }
-            }
-            try expect(saw_engine);
-            try expect(saw_task == (engine == 7));
-            try expect(saw_paths == (engine == 7));
         }
+        try expect(saw_paths);
         return;
     }
     var cfg = config.Config{};
