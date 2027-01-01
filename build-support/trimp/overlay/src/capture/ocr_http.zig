@@ -168,6 +168,18 @@ fn diagram_append_string(out: *std.ArrayList(u8), allocator: std.mem.Allocator, 
     }
 }
 
+fn diagram_append_value(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: anytype) !void {
+    switch (@typeInfo(@TypeOf(value))) {
+        .int => try diagram_append_integer(out, allocator, value),
+        .pointer => |pointer| {
+            if (pointer.size != .slice or pointer.child != u8)
+                @compileError("diagram SVG string formatter accepts only byte slices");
+            try out.appendSlice(allocator, value);
+        },
+        else => @compileError("diagram SVG formatter supports only integers and byte slices"),
+    }
+}
+
 fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptime format: []const u8, args: anytype) !void {
     var format_pos: usize = 0;
     var argument_index: usize = 0;
@@ -184,13 +196,9 @@ fn diagram_append(out: *std.ArrayList(u8), allocator: std.mem.Allocator, comptim
         var emitted = false;
         inline for (args, 0..) |argument, index| {
             if (argument_index == index) {
-                if (std.mem.eql(u8, specifier, "d")) {
-                    try diagram_append_integer(out, allocator, argument);
-                } else if (std.mem.eql(u8, specifier, "s")) {
-                    try diagram_append_string(out, allocator, argument);
-                } else {
+                if (specifier.len != 1 or (specifier[0] != 'd' and specifier[0] != 's'))
                     return error.InvalidDiagramFormat;
-                }
+                try diagram_append_value(out, allocator, argument);
                 emitted = true;
             }
         }
