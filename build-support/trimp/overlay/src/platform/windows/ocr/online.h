@@ -49,7 +49,11 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     unsigned model = job->options.engine;
     bool umi = model == SNIP_OCR_UMI, space = model == SNIP_OCR_SPACE;
     bool local_vl = model == SNIP_OCR_TRIMP_VL;
-    if (local_vl && !win_trimp_vl_ensure_server()) return E_FAIL;
+    if (local_vl) {
+        job->vl_attempted = true;
+        job->vl_stage = TRIMP_VL_STAGE_SERVER;
+        if (!win_trimp_vl_ensure_server()) return E_FAIL;
+    }
     WCHAR ip[54];
     const snip_umi_address_t *address = &job->options.umi_ocr_address;
     if (umi) {
@@ -70,6 +74,7 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     DWORD bytes = min(16u << 20, 65536u + (UINT32)job->width * job->height * 5);
     BYTE *png = malloc(bytes);
     if (!png || !win_ocr_png(job->pixels, job->width, job->height, png, &bytes)) {
+        if (local_vl) job->vl_stage = TRIMP_VL_STAGE_PNG;
         free(png);
         SecureZeroMemory(headers, sizeof(headers));
         return E_FAIL;
@@ -82,6 +87,7 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
         snip_ocr_payload(model, job->options.language, job->options.accurate, png, bytes, body, cap)) : 0;
     free(png);
     if (!length) {
+        if (local_vl) job->vl_stage = TRIMP_VL_STAGE_PAYLOAD;
         free(body);
         SecureZeroMemory(headers, sizeof(headers));
         return E_FAIL;
@@ -96,9 +102,26 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, status = 0, size = sizeof(status);
     bool ok = req && WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)) &&
               WinHttpSendRequest(req, headers, (DWORD)-1, body, (DWORD)length, (DWORD)length, 0) &&
-              WinHttpReceiveResponse(req, NULL) &&
-              WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                  NULL, &status, &size, NULL) && status == 200;
+              WinHttpReceiveResponse(req, NULL);
+    if (!ok) {
+        if (local_vl) {
+            job->vl_stage = TRIMP_VL_STAGE_REQUEST;
+            job->vl_winhttp_error = GetLastError();
+        }
+    } else if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    NULL, &status, &size, NULL)) {
+        if (local_vl) {
+            job->vl_stage = TRIMP_VL_STAGE_HTTP;
+            job->vl_winhttp_error = GetLastError();
+        }
+        ok = false;
+    } else {
+        if (local_vl) job->vl_http_status = status;
+        if (status != 200) {
+            if (local_vl) job->vl_stage = TRIMP_VL_STAGE_HTTP;
+            ok = false;
+        }
+    }
     SecureZeroMemory(headers, sizeof(headers));
     free(body);
     HRESULT hr = E_FAIL;
@@ -106,17 +129,31 @@ static HRESULT online_recognize(win_ocr_job_t *job) {
         const DWORD limit = 4u << 20;
         BYTE *json = malloc(limit);
         DWORD n = 0, got = 0;
-        while (json && n < limit && WinHttpReadData(req, json + n, limit - n, &got)) {
+        while (json && n < limit) {
+            if (!WinHttpReadData(req, json + n, limit - n, &got)) {
+                if (local_vl) {
+                    job->vl_stage = TRIMP_VL_STAGE_READ;
+                    job->vl_winhttp_error = GetLastError();
+                }
+                break;
+            }
             if (!got) {
+                if (local_vl) job->vl_response_bytes = n;
                 job->text = malloc((size_t)n + 1);
                 if (!job->text) break;
                 job->length = snip_ocr_reply(model, json, n, job->text, n);
                 job->text[job->length] = 0;
-                if (job->length) hr = S_OK;
+                if (job->length) {
+                    if (local_vl) job->vl_stage = TRIMP_VL_STAGE_NONE;
+                    hr = S_OK;
+                } else if (local_vl) {
+                    job->vl_stage = TRIMP_VL_STAGE_REPLY;
+                }
                 break;
             }
             n += got;
         }
+        if (local_vl && n == limit && !job->length) job->vl_stage = TRIMP_VL_STAGE_READ;
         free(json);
     }
     if (req) WinHttpCloseHandle(req);
