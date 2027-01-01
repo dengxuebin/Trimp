@@ -42,7 +42,7 @@ def main() -> int:
       ("build.zig", 'if (edition == .installer) "sniplite" else b.fmt("sniplite {s}", .{@tagName(edition)})', 'switch (edition) { .portable_standard => "Trimp", .installer => "sniplite", else => b.fmt("sniplite {s}", .{@tagName(edition)}) }', 1),
       ("src/version.zig", "pub const major = 2;", "pub const major = 0;", 1),
       ("src/version.zig", "pub const minor = 0;", "pub const minor = 3;", 1),
-      ("src/version.zig", "pub const patch = 0;", "pub const patch = 3;", 1),
+      ("src/version.zig", "pub const patch = 0;", "pub const patch = 4;", 1),
       ("src/version.zig", 'pub const number = if (patch == 0) std.fmt.comptimePrint("{d}.{d}", .{ major, minor }) else std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 'pub const number = std.fmt.comptimePrint("{d}.{d}.{d}", .{ major, minor, patch });', 1),
       ("src/core/config.zig", 'pub const product = "sniplite " ++ version;', 'pub const product = "Trimp " ++ version;', 1),
       ("src/core/config.zig", "ocr_engine: u8 = 0,", "ocr_engine: u8 = 1,", 1),
@@ -644,7 +644,7 @@ static void td_diagram_draw(ocr_view_t *v, HDC dc, RECT client) {
 typedef struct { char *data; size_t length, capacity; bool failed; } td_svg_t;
 static void td_svg_add(td_svg_t *s,const char *text){
     if(!s||!text||s->failed)return; size_t n=strlen(text);
-    if(n>s->capacity-s->length-1){s->failed=true;return;}
+    if(s->length>=s->capacity || n>s->capacity-s->length-1){s->failed=true;return;}
     memcpy(s->data+s->length,text,n);s->length+=n;s->data[s->length]=0;
 }
 static void td_svg_format(td_svg_t *s,const char *fmt,...){
@@ -676,12 +676,17 @@ static char *td_build_svg(const ocr_view_t *v,size_t *length){
     RECT area={40,150,1160,760},rects[128];for(unsigned i=0;i<v->node_count;++i)rects[i]=td_node_rect(v,i,area);
     for(unsigned i=0;i<v->edge_count;++i){
         int a=td_find_node(v,v->edges[i].from),b=td_find_node(v,v->edges[i].to);if(a<0||b<0||a==b)continue;
-        RECT ra=rects[a],rb=rects[b];int x1=(ra.left+ra.right)/2,y1=(ra.top+ra.bottom)/2,x2=(rb.left+rb.right)/2,y2=(rb.top+rb.bottom)/2;
+        RECT ra=rects[a],rb=rects[b];
         bool back=wcscmp(v->edges[i].direction,L"backward")==0,both=wcscmp(v->edges[i].direction,L"both")==0;
-        if(back){int tx=x1,ty=y1;x1=x2;y1=y2;x2=tx;y2=ty;}
+        if(back){RECT tr=ra;ra=rb;rb=tr;}
+        int x1=(ra.left+ra.right)/2,y1=(ra.top+ra.bottom)/2,x2=(rb.left+rb.right)/2,y2=(rb.top+rb.bottom)/2;
+        int dx=x2-x1,dy=y2-y1;double norm=sqrt((double)dx*dx+(double)dy*dy);if(norm<1)continue;
+        double fa=min(90.0/max(1.0,fabs((double)dx)),34.0/max(1.0,fabs((double)dy)));
+        double fb=fa;
+        int sx=(int)(x1+dx*fa),sy=(int)(y1+dy*fa),ex=(int)(x2-dx*fb),ey=(int)(y2-dy*fb);
         const wchar_t *dir=v->edges[i].direction;
         td_svg_format(&s,"<path d=\"M %d %d L %d %d\" fill=\"none\" stroke=\"#526273\" stroke-width=\"2\"%s%s/>\n",
-            x1,y1,x2,y2,wcscmp(dir,L"none")==0?"":" marker-end=\"url(#arrow)\"",both?" marker-start=\"url(#arrow)\"":"");
+            sx,sy,ex,ey,wcscmp(dir,L"none")==0?"":" marker-end=\"url(#arrow)\"",both?" marker-start=\"url(#arrow)\"":"");
         if(v->edges[i].label[0]){td_svg_format(&s,"<text x=\"%d\" y=\"%d\" font-family=\"Segoe UI,Arial,sans-serif\" font-size=\"13\" text-anchor=\"middle\" fill=\"#334455\">",(x1+x2)/2,(y1+y2)/2-6);td_svg_text(&s,v->edges[i].label);td_svg_add(&s,"</text>\n");}
     }
     for(unsigned i=0;i<v->node_count;++i){
@@ -865,6 +870,8 @@ static void td_save_json(ocr_view_t *v){
             width = max(least, min(ocr_px(v, 680), columns + ocr_px(v, 40)));
         }'''
     replace(root, "src/platform/windows/win_io.c", open_buttons_old, open_buttons_new, 1)
+    replace(root, "src/platform/windows/win_io.c", "        ShowWindow(hwnd, SW_SHOW);", "        if (v->diagram) SetWindowPos(hwnd, NULL, 0, 0, width, ocr_px(v, 640), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);\\n        ShowWindow(hwnd, SW_SHOW);", 1)
+    replace(root, "src/platform/windows/win_io.c", "        SetFocus(v->edit);", "        if (v->edit) SetFocus(v->edit);", 1)
     replace(root, "src/platform/windows/win_io.c",
             "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;",
             "                case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;\n                case OCR_SAVE: if (v->diagram) td_save_svg(v); else ocr_save(v); return 0;\n                case OCR_JSON: td_save_json(v); return 0;", 1)
