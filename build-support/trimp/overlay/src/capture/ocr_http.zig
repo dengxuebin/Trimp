@@ -456,7 +456,8 @@ test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
         "{\"title\":\"Flow & safety\",\"groups\":[{\"id\":\"g\",\"label\":\"System boundary\"}],\"nodes\":[" ++
         "{\"id\":\"a\",\"label\":\"Input <raw>\",\"group_id\":\"g\",\"shape\":\"ellipse\",\"x\":0.2,\"y\":0.4}," ++
         "{\"id\":\"b\",\"label\":\"Decision\",\"kind\":\"decision\",\"x\":0.8,\"y\":0.6}]," ++
-        "\"edges\":[{\"from\":\"a\",\"to\":\"b\",\"label\":\"check\",\"direction\":\"forward\"}]}";
+        "\"edges\":[{\"from\":\"a\",\"to\":\"b\",\"label\":\"check\",\"direction\":\"forward\"}," ++
+        "{\"from\":\"b\",\"to\":\"a\",\"label\":\"possible\",\"direction\":\"none\",\"kind\":\"uncertain\",\"confidence\":0.3}]}";
     var out: [16384]u8 = undefined;
     const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
     try std.testing.expect(len > 0);
@@ -464,6 +465,7 @@ test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Flow &amp; safety") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Input &lt;raw&gt;") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "marker-end") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke-dasharray") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "System boundary") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<ellipse") != null);
 }
