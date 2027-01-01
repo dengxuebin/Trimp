@@ -162,6 +162,136 @@ fn diagram_find_node(nodes: []const std.json.Value, id: []const u8) ?usize {
     return null;
 }
 
+
+fn diagram_array(value: ?std.json.Value) []const std.json.Value {
+    const item = value orelse return &.{};
+    return switch (item) {
+        .array => |array| array.items,
+        else => &.{},
+    };
+}
+
+fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, chart: std.json.Value) !bool {
+    const categories = diagram_array(diagram_field(chart, "categories"));
+    const series = diagram_array(diagram_field(chart, "series"));
+    if (categories.len == 0 or categories.len > 48 or series.len == 0 or series.len > 8) return false;
+    for (series) |item| {
+        if (diagram_array(diagram_field(item, "values")).len != categories.len) return false;
+    }
+
+    var minimum: f64 = 0;
+    var maximum: f64 = 0;
+    for (series) |item| {
+        for (diagram_array(diagram_field(item, "values"))) |value| {
+            const number = diagram_number(value) orelse continue;
+            minimum = @min(minimum, number);
+            maximum = @max(maximum, number);
+        }
+    }
+    if (maximum - minimum < 0.000001) maximum = minimum + 1;
+
+    const left: i32 = 132;
+    const right: i32 = 1000;
+    const top: i32 = 132;
+    const bottom: i32 = 680;
+    const plot_width: f64 = @floatFromInt(right - left);
+    const plot_height: f64 = @floatFromInt(bottom - top);
+    const range = maximum - minimum;
+    const baseline = bottom - @as(i32, @intFromFloat((0 - minimum) / range * plot_height));
+    const palette = [_][]const u8{ "#3b82f6", "#0f9d80", "#d97706", "#8b5cf6", "#db5266", "#64748b", "#0891b2", "#65a30d" };
+
+    for (0..5) |tick| {
+        const fraction = @as(f64, @floatFromInt(tick)) / 4.0;
+        const y = bottom - @as(i32, @intFromFloat(fraction * plot_height));
+        const value = minimum + fraction * range;
+        try diagram_append(out, allocator,
+            "<line x1=\"{d}\" y1=\"{d}\" x2=\"{d}\" y2=\"{d}\" stroke=\"#e6ebf1\" stroke-width=\"1\"/>" ++
+            "<text x=\"{d}\" y=\"{d}\" text-anchor=\"end\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#64748b\">{d:.2}</text>",
+            .{ left, y, right, y, left - 14, y + 4, value });
+    }
+    try diagram_append(out, allocator,
+        "<line x1=\"{d}\" y1=\"{d}\" x2=\"{d}\" y2=\"{d}\" stroke=\"#334155\" stroke-width=\"2\"/>" ++
+        "<line x1=\"{d}\" y1=\"{d}\" x2=\"{d}\" y2=\"{d}\" stroke=\"#334155\" stroke-width=\"2\"/>",
+        .{ left, top, left, bottom, left, baseline, right, baseline });
+
+    const chart_type = diagram_string(diagram_field(chart, "chart_type"), "bar");
+    const band = plot_width / @as(f64, @floatFromInt(categories.len));
+    if (std.ascii.eqlIgnoreCase(chart_type, "line")) {
+        for (series, 0..) |item, series_index| {
+            const values = diagram_array(diagram_field(item, "values"));
+            const color = palette[series_index % palette.len];
+            var points: std.ArrayList(u8) = .empty;
+            defer points.deinit(allocator);
+            for (values, 0..) |value, index| {
+                const number = diagram_number(value) orelse continue;
+                const x = @as(f64, @floatFromInt(left)) + band * (@as(f64, @floatFromInt(index)) + 0.5);
+                const y = @as(f64, @floatFromInt(bottom)) - ((number - minimum) / range * plot_height);
+                try diagram_append(&points, allocator, "{d:.1},{d:.1} ", .{ x, y });
+            }
+            try diagram_append(out, allocator,
+                "<polyline points=\"{s}\" fill=\"none\" stroke=\"{s}\" stroke-width=\"3\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
+                .{ points.items, color });
+            for (values, 0..) |value, index| {
+                const number = diagram_number(value) orelse continue;
+                const x = @as(f64, @floatFromInt(left)) + band * (@as(f64, @floatFromInt(index)) + 0.5);
+                const y = @as(f64, @floatFromInt(bottom)) - ((number - minimum) / range * plot_height);
+                try diagram_append(out, allocator,
+                    "<circle cx=\"{d:.1}\" cy=\"{d:.1}\" r=\"5\" fill=\"{s}\" stroke=\"#fff\" stroke-width=\"2\"/>",
+                    .{ x, y, color });
+            }
+        }
+    } else {
+        for (categories, 0..) |_, category_index| {
+            const group_left = @as(f64, @floatFromInt(left)) + band * @as(f64, @floatFromInt(category_index));
+            const group_width = band * 0.72 / @as(f64, @floatFromInt(series.len));
+            for (series, 0..) |item, series_index| {
+                const values = diagram_array(diagram_field(item, "values"));
+                const number = diagram_number(values[category_index]) orelse continue;
+                const x = group_left + band * 0.14 + group_width * @as(f64, @floatFromInt(series_index));
+                const y_value = @as(f64, @floatFromInt(bottom)) - ((number - minimum) / range * plot_height);
+                const y = @min(y_value, @as(f64, @floatFromInt(baseline)));
+                const height = @abs(@as(f64, @floatFromInt(baseline)) - y_value);
+                try diagram_append(out, allocator,
+                    "<rect x=\"{d:.1}\" y=\"{d:.1}\" width=\"{d:.1}\" height=\"{d:.1}\" rx=\"3\" fill=\"{s}\"/>",
+                    .{ x, y, group_width * 0.88, height, palette[series_index % palette.len] });
+            }
+        }
+    }
+
+    for (categories, 0..) |category, index| {
+        const x = @as(f64, @floatFromInt(left)) + band * (@as(f64, @floatFromInt(index)) + 0.5);
+        try diagram_append(out, allocator,
+            "<text x=\"{d:.1}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#475569\">",
+            .{ x, bottom + 25 });
+        try diagram_escape(out, allocator, diagram_string(category, ""));
+        try out.appendSlice(allocator, "</text>");
+    }
+
+    const x_label = diagram_string(diagram_field(chart, "x_axis_label"), "");
+    const y_label = diagram_string(diagram_field(chart, "y_axis_label"), "");
+    if (x_label.len != 0) {
+        try out.appendSlice(allocator, "<text x=\"566\" y=\"758\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"14\" fill=\"#334155\">");
+        try diagram_escape(out, allocator, x_label);
+        try out.appendSlice(allocator, "</text>");
+    }
+    if (y_label.len != 0) {
+        try out.appendSlice(allocator, "<text x=\"34\" y=\"405\" transform=\"rotate(-90 34 405)\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"14\" fill=\"#334155\">");
+        try diagram_escape(out, allocator, y_label);
+        try out.appendSlice(allocator, "</text>");
+    }
+    for (series, 0..) |item, index| {
+        const x: i32 = 1025;
+        const y: i32 = 170 + @as(i32, @intCast(index)) * 36;
+        try diagram_append(out, allocator,
+            "<rect x=\"{d}\" y=\"{d}\" width=\"14\" height=\"14\" rx=\"3\" fill=\"{s}\"/>" ++
+            "<text x=\"{d}\" y=\"{d}\" font-family=\"Arial, sans-serif\" font-size=\"13\" fill=\"#334155\">",
+            .{ x, y - 12, palette[index % palette.len], x + 22, y });
+        try diagram_escape(out, allocator, diagram_string(diagram_field(item, "name"), "Series"));
+        try out.appendSlice(allocator, "</text>");
+    }
+    return true;
+}
+
 fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
     const root = try std.json.parseFromSliceLeaky(std.json.Value, allocator, source, .{});
     const raw_nodes = diagram_field(root, "nodes") orelse return error.MissingNodes;
@@ -169,7 +299,9 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
         .array => |array| array.items,
         else => return error.InvalidNodes,
     };
-    if (nodes.len == 0 or nodes.len > 300) return error.InvalidNodeCount;
+    if (nodes.len > 300) return error.InvalidNodeCount;
+    const chart_data = diagram_field(root, "chart_data");
+    if (nodes.len == 0 and chart_data == null) return error.InvalidNodeCount;
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -182,6 +314,14 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
     try out.appendSlice(allocator, "<text x=\"640\" y=\"54\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"25\" font-weight=\"600\" fill=\"#172033\">");
     try diagram_escape(&out, allocator, title);
     try out.appendSlice(allocator, "</text>");
+
+    if (nodes.len == 0) {
+        if (chart_data) |chart| {
+            if (!try render_diagram_chart(&out, allocator, chart)) return error.InvalidChartData;
+            try out.appendSlice(allocator, "<text x=\"1240\" y=\"780\" text-anchor=\"end\" font-family=\"Arial, sans-serif\" font-size=\"11\" fill=\"#8290a2\">Generated by Trimp · verify uncertain values</text></svg>");
+            return out.toOwnedSlice(allocator);
+        }
+    }
 
     if (diagram_field(root, "edges")) |raw_edges| {
         if (raw_edges == .array) {
