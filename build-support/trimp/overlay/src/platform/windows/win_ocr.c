@@ -17,6 +17,7 @@ typedef struct win_ocr_job {
     bool vl_attempted;
     uint8_t requested_engine, requested_task, vl_stage, vl_transport_step;
     DWORD vl_http_status, vl_winhttp_error, vl_response_bytes;
+    bool vl_error_saved;
     snip_ocr_options_t options;
     char *text;
     size_t length;
@@ -727,7 +728,10 @@ void win_ocr_complete(win_context_t *win) {
                 else
                     wsprintfW(message, L"VL %s failed", step);
             } else if (job->vl_http_status) {
-                wsprintfW(message, L"VL HTTP %lu", job->vl_http_status);
+                if (job->vl_error_saved)
+                    wsprintfW(message, L"VL HTTP %lu; see %%TEMP%%\\Trimp-PaddleOCR-VL-error.txt", job->vl_http_status);
+                else
+                    wsprintfW(message, L"VL HTTP %lu; error log unavailable", job->vl_http_status);
             } else {
                 const WCHAR *stage = L"unknown";
                 switch (job->vl_stage) {
