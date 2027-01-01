@@ -719,9 +719,50 @@ static void td_save_json(ocr_view_t *v){
     replace(root, "src/platform/windows/win_io.c", "static int ocr_tabs(ocr_view_t *v, const wchar_t *text) {",
             diagram_view_impl + "\nstatic int ocr_tabs(ocr_view_t *v, const wchar_t *text) {", 1)
     replace(root, "src/platform/windows/win_io.c", "#include <stdio.h>", "#include <stdio.h>\n#include <stdarg.h>\n#include <math.h>", 1)
-    replace(root, "src/platform/windows/win_io.c",
-            "    int w = max(1, min(ocr_px(v, 84), (r.right - 5 * gap) / 4));\n    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap) };\n    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD };",
-            "    int w = max(1, min(ocr_px(v, 76), (r.right - 5 * gap) / 4));\n    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap), w };\n    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD, OCR_SAVE };", 1)
+    layout_old = """static void ocr_layout(ocr_view_t *v) {
+    RECT r;
+    GetClientRect(v->hwnd, &r);
+    int gap = ocr_px(v, 8), bar = ocr_px(v, 44), bh = ocr_px(v, 26);
+    int x = r.right, y = r.bottom - (bar + bh) / 2;
+    int w = max(1, min(ocr_px(v, 84), (r.right - 5 * gap) / 4));
+    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap) };
+    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD };
+    for (size_t i = 0; i < ARRAYSIZE(ids); i++) {
+        HWND button = GetDlgItem(v->hwnd, ids[i]);
+        if (!button) continue;
+        x -= gap + width[i];
+        MoveWindow(button, x, y, width[i], bh, TRUE);
+    }
+    if (v->edit) MoveWindow(v->edit, gap, gap, max(1, r.right - gap - 1), max(1, r.bottom - bar - gap), TRUE);
+}"""
+    layout_new = """static void ocr_layout(ocr_view_t *v) {
+    RECT r;
+    GetClientRect(v->hwnd, &r);
+    int gap = ocr_px(v, 8), bar = ocr_px(v, 44), bh = ocr_px(v, 26);
+    int x = r.right, y = r.bottom - (bar + bh) / 2;
+    if (v->diagram) {
+        const int ids[] = { OCR_JSON, OCR_SAVE };
+        const int widths[] = { 112, 104 };
+        for (size_t i = 0; i < ARRAYSIZE(ids); ++i) {
+            HWND button = GetDlgItem(v->hwnd, ids[i]);
+            if (!button) continue;
+            x -= gap + ocr_px(v, widths[i]);
+            MoveWindow(button, x, y, ocr_px(v, widths[i]), bh, TRUE);
+        }
+        return;
+    }
+    int w = max(1, min(ocr_px(v, 84), (r.right - 5 * gap) / 4));
+    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap), w };
+    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD, OCR_SAVE };
+    for (size_t i = 0; i < ARRAYSIZE(ids); i++) {
+        HWND button = GetDlgItem(v->hwnd, ids[i]);
+        if (!button) continue;
+        x -= gap + width[i];
+        MoveWindow(button, x, y, width[i], bh, TRUE);
+    }
+    if (v->edit) MoveWindow(v->edit, gap, gap, max(1, r.right - gap - 1), max(1, r.bottom - bar - gap), TRUE);
+}"""
+    replace(root, "src/platform/windows/win_io.c", layout_old, layout_new, 1)
     replace(root, "src/platform/windows/win_io.c",
             "            bool copy = d->CtlID == OCR_COPY && !(d->itemState & ODS_DISABLED);",
             "            bool copy = (d->CtlID == OCR_COPY || d->CtlID == OCR_SAVE) && !(d->itemState & ODS_DISABLED);", 1)
