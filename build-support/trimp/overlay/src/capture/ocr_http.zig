@@ -444,8 +444,8 @@ pub export fn snip_ocr_diagram_svg(src: [*]const u8, size: usize, out: [*]u8, ca
 
 test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
     const source =
-        "{\"title\":\"Flow & safety\",\"nodes\":[" ++
-        "{\"id\":\"a\",\"label\":\"Input <raw>\",\"x\":0.2,\"y\":0.4}," ++
+        "{\"title\":\"Flow & safety\",\"groups\":[{\"id\":\"g\",\"label\":\"System boundary\"}],\"nodes\":[" ++
+        "{\"id\":\"a\",\"label\":\"Input <raw>\",\"group_id\":\"g\",\"shape\":\"ellipse\",\"x\":0.2,\"y\":0.4}," ++
         "{\"id\":\"b\",\"label\":\"Decision\",\"kind\":\"decision\",\"x\":0.8,\"y\":0.6}]," ++
         "\"edges\":[{\"from\":\"a\",\"to\":\"b\",\"label\":\"check\",\"direction\":\"forward\"}]}";
     var out: [16384]u8 = undefined;
@@ -455,6 +455,22 @@ test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Flow &amp; safety") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Input &lt;raw&gt;") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "marker-end") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "System boundary") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<ellipse") != null);
+}
+
+test "diagram chart data reconstructs a bar chart as SVG" {
+    const source =
+        "{\"title\":\"Quarterly sales\",\"nodes\":[],\"edges\":[],\"chart_data\":{" ++
+        "\"chart_type\":\"bar\",\"x_axis_label\":\"Quarter\",\"y_axis_label\":\"Sales\"," ++
+        "\"categories\":[\"Q1\",\"Q2\",\"Q3\"],\"series\":[{\"name\":\"Revenue\",\"values\":[12,18,15]}]}}";
+    var out: [32768]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Quarterly sales") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Revenue") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Q2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<rect") != null);
 }
 
 pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*]u8, capacity: usize) callconv(.c) usize {
