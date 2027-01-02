@@ -357,16 +357,164 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
     return true;
 }
 
+
+const HierarchyNode = struct {
+    label: []const u8,
+    detail: []const u8,
+    parent: ?usize,
+    depth: usize,
+    row: usize,
+};
+
+fn hierarchy_scalar(allocator: std.mem.Allocator, value: std.json.Value) ![]const u8 {
+    return switch (value) {
+        .string => |s| s,
+        .integer => |n| try std.fmt.allocPrint(allocator, "{d}", .{n}),
+        .float => |n| try std.fmt.allocPrint(allocator, "{d}", .{n}),
+        .bool => |b| if (b) "true" else "false",
+        else => "",
+    };
+}
+
+fn hierarchy_add(
+    allocator: std.mem.Allocator,
+    value: std.json.Value,
+    label: []const u8,
+    parent: ?usize,
+    depth: usize,
+    nodes: *std.ArrayList(HierarchyNode),
+    rows: *[12]usize,
+) !void {
+    if (nodes.items.len >= 160 or depth >= rows.len) return;
+    const row = rows[depth];
+    rows[depth] += 1;
+    const index = nodes.items.len;
+    try nodes.append(allocator, .{
+        .label = label,
+        .detail = try hierarchy_scalar(allocator, value),
+        .parent = parent,
+        .depth = depth,
+        .row = row,
+    });
+
+    switch (value) {
+        .object => |object| {
+            var iterator = object.iterator();
+            while (iterator.next()) |entry| {
+                try hierarchy_add(allocator, entry.value_ptr.*, entry.key_ptr.*, index, depth + 1, nodes, rows);
+            }
+        },
+        .array => |array| {
+            for (array.items, 0..) |item, item_index| {
+                const child_label = try std.fmt.allocPrint(allocator, "Item {d}", .{item_index + 1});
+                try hierarchy_add(allocator, item, child_label, index, depth + 1, nodes, rows);
+            }
+        },
+        else => {},
+    }
+}
+
+fn hierarchy_position(node: HierarchyNode, max_depth: usize, row_count: usize) struct { x: i32, y: i32 } {
+    const depth_count: f64 = @floatFromInt(@max(1, max_depth));
+    const x = if (max_depth == 0) 640 else 112 + @as(i32, @intFromFloat(@as(f64, @floatFromInt(node.depth)) * 1056.0 / depth_count));
+    const row_total: f64 = @floatFromInt(@max(1, row_count));
+    const y = 120 + @as(i32, @intFromFloat((@as(f64, @floatFromInt(node.row)) + 0.5) * 640.0 / row_total));
+    return .{ .x = x, .y = y };
+}
+
+fn render_hierarchical_diagram_svg(allocator: std.mem.Allocator, root: std.json.Value) ![]u8 {
+    const object = switch (root) {
+        .object => |value| value,
+        else => return error.InvalidHierarchy,
+    };
+    var nodes: std.ArrayList(HierarchyNode) = .empty;
+    defer nodes.deinit(allocator);
+    var rows: [12]usize = @splat(0);
+
+    var iterator = object.iterator();
+    while (iterator.next()) |entry| {
+        const key = entry.key_ptr.*;
+        if (std.mem.eql(u8, key, "type") or std.mem.eql(u8, key, "title") or
+            std.mem.eql(u8, key, "summary") or std.mem.eql(u8, key, "groups") or
+            std.mem.eql(u8, key, "nodes") or std.mem.eql(u8, key, "edges") or
+            std.mem.eql(u8, key, "reading_order") or std.mem.eql(u8, key, "chart_data") or
+            std.mem.eql(u8, key, "notes") or std.mem.eql(u8, key, "summary_markdown") or
+            std.mem.eql(u8, key, "mermaid")) continue;
+        try hierarchy_add(allocator, entry.value_ptr.*, key, null, 0, &nodes, &rows);
+    }
+    if (nodes.items.len == 0) return error.InvalidHierarchy;
+
+    var max_depth: usize = 0;
+    for (nodes.items) |node| max_depth = @max(max_depth, node.depth);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"800\" viewBox=\"0 0 1280 800\">" ++
+        "<rect width=\"1280\" height=\"800\" fill=\"#ffffff\"/>" ++
+        "<text x=\"640\" y=\"42\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"21\" font-weight=\"600\" fill=\"#172033\">Hierarchical diagram</text>"
+    );
+
+    // Draw parent-child connectors first, so they remain behind the nodes.
+    for (nodes.items, 0..) |node, index| {
+        const parent_index = node.parent orelse continue;
+        if (parent_index >= nodes.items.len) continue;
+        const parent = hierarchy_position(nodes.items[parent_index], max_depth, rows[nodes.items[parent_index].depth]);
+        const child = hierarchy_position(node, max_depth, rows[node.depth]);
+        const parent_width: i32 = 180;
+        const child_width: i32 = 180;
+        const middle_x = @divTrunc(parent.x + parent_width + child.x - child_width, 2);
+        try diagram_append(&out, allocator,
+            "<path d=\"M {d} {d} H {d} V {d} H {d}\" fill=\"none\" stroke=\"#8a9aab\" stroke-width=\"2\"/>",
+            .{ parent.x + @divTrunc(parent_width, 2), parent.y, middle_x, child.y, child.x - @divTrunc(child_width, 2) });
+        _ = index;
+    }
+
+    for (nodes.items) |node| {
+        const point = hierarchy_position(node, max_depth, rows[node.depth]);
+        try diagram_append(&out, allocator,
+            "<rect x=\"{d}\" y=\"{d}\" width=\"180\" height=\"66\" rx=\"10\" fill=\"#edf4ff\" stroke=\"#416b9a\" stroke-width=\"2\"/>",
+            .{ point.x - 90, point.y - 33 });
+        try diagram_append(&out, allocator,
+            "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#172033\">",
+            .{ point.x, point.y + (if (node.detail.len == 0) @as(i32, 5) else @as(i32, -3)) });
+        try diagram_escape(&out, allocator, node.label);
+        try out.appendSlice(allocator, "</text>");
+        if (node.detail.len != 0) {
+            try diagram_append(&out, allocator,
+                "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#52647a\">",
+                .{ point.x, point.y + 19 });
+            try diagram_escape(&out, allocator, node.detail);
+            try out.appendSlice(allocator, "</text>");
+        }
+    }
+    try out.appendSlice(allocator, "<text x=\"1240\" y=\"780\" text-anchor=\"end\" font-family=\"Arial, sans-serif\" font-size=\"11\" fill=\"#8290a2\">Generated by Trimp · verify inferred hierarchy</text></svg>");
+    return out.toOwnedSlice(allocator);
+}
+
 fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
     const root = try std.json.parseFromSliceLeaky(std.json.Value, allocator, source, .{});
-    const raw_nodes = diagram_field(root, "nodes") orelse return error.MissingNodes;
+    const raw_nodes = diagram_field(root, "nodes") orelse
+        return render_hierarchical_diagram_svg(allocator, root);
     const nodes = switch (raw_nodes) {
         .array => |array| array.items,
         else => return error.InvalidNodes,
     };
     if (nodes.len > 300) return error.InvalidNodeCount;
     const chart_data = diagram_field(root, "chart_data");
-    if (nodes.len == 0 and chart_data == null) return error.InvalidNodeCount;
+    if (nodes.len == 0) {
+        if (chart_data) |chart| {
+            if (chart != .null) {
+                var chart_out: std.ArrayList(u8) = .empty;
+                defer chart_out.deinit(allocator);
+                try chart_out.appendSlice(allocator,
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"800\" viewBox=\"0 0 1280 800\"><rect width=\"1280\" height=\"800\" fill=\"#ffffff\"/>");
+                if (!try render_diagram_chart(&chart_out, allocator, chart)) return error.InvalidChartData;
+                try chart_out.appendSlice(allocator, "</svg>");
+                return chart_out.toOwnedSlice(allocator);
+            }
+        }
+        return render_hierarchical_diagram_svg(allocator, root);
+    }
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -538,6 +686,25 @@ pub export fn snip_ocr_diagram_svg(src: [*]const u8, size: usize, out: [*]u8, ca
     if (svg.len == 0 or svg.len > capacity) return 0;
     @memcpy(out[0..svg.len], svg);
     return svg.len;
+}
+
+test "nested semantic JSON is reconstructed as a hierarchical diagram" {
+    const source =
+        "{\\"The Three Circles Model\\":{" ++
+        "\\"Tightening\\":{" ++
+        "\\"Circle of Suffering\\":{" ++
+        "\\"Muscle\\":\\"tension\\"}}}}";
+    var out: [32768]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.startsWith(u8, out[0..len], "<svg"));
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "The Three Circles Model") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Tightening") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Circle of Suffering") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Muscle") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "tension") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<path") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<rect") != null);
 }
 
 test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
