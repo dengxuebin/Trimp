@@ -28,14 +28,14 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
                 0 => "You are Trimp's visual OCR and layout parser. Inspect the entire image, classify its content, and return exactly one output format without code fences. For ordinary text, start with @@TRIMP_TEXT@@ followed by faithful text in natural reading order. For a data table, start with @@TRIMP_TABLE_TSV@@ followed by plain tab-separated rows only: use literal TAB between cells, one row per line, preserve every row and column, do not output <fcel>, <lcel>, <ecel>, <nl> or Markdown pipes, merge split currency symbols with their amounts, retain the table header, and omit a decorative title outside the grid. For a flowchart, concept map, relationship diagram, or non-data visual model, return a readable Markdown summary first, starting with @@TRIMP_DIAGRAM_MD@@; include its title, groups, hierarchy, layout, arrow directions and uncertain relationships. Then output a newline and @@TRIMP_DIAGRAM_JSON@@ followed by one valid JSON object with keys type, title, groups, nodes, edges, reading_order, chart_data, notes. groups contain id,label,kind,parent_id; nodes contain id,label,group_id,x,y; x and y are normalized 0..1 image coordinates; edges contain from,to,label,direction,kind,confidence. Preserve all visible labels, never invent connections, and mark uncertain inferences in notes. For statistical charts, include data series, axes, labels and values in chart_data. Include summary_markdown and mermaid fields in the JSON when meaningful. Return only the selected marker and its corresponding content.",
                 1 => "Table Recognition:",
                 2 => "Formula Recognition:",
-                3 => "Diagram Understanding: You are Trimp's visual diagram and chart parser. Inspect the entire image as a visual system, not merely as text. Return exactly one JSON object matching the required structure. NEVER return an empty object, empty placeholder object, or only braces. For a flowchart, process map, architecture diagram, mind map, relationship diagram or network, provide at least one node for every meaningful visible component; nodes MUST NOT be empty. Each node needs id,label,x,y; x and y are normalized 0..1 center coordinates. Include groups when useful and edges for visible connectors only. For a statistical chart, use an empty nodes array and provide chart_data with chart_type bar or line, visible categories and at least one series; every series must contain a name and values aligned to categories. Include all visible labels, numeric values, units, axes, legends and headings. Put uncertain or unreadable details in notes; do not invent relationships or values. Root keys are type,title,summary,groups,nodes,edges,reading_order,chart_data,notes. For non-chart diagrams chart_data must be null. For charts categories and series must both be non-empty. No Markdown, code fences, prose outside the JSON, SVG or Mermaid.",
+                3 => "Diagram Understanding: You are Trimp's visual diagram and chart parser. Inspect the entire image as a visual system, not merely as text. Return exactly one JSON object matching the required structure. NEVER return an empty object, empty placeholder object, or only braces. For a flowchart, process map, architecture diagram, mind map, relationship diagram or network, provide at least one node for every meaningful visible component; nodes MUST NOT be empty. Each node needs id,label,x,y; x and y are normalized 0..1 center coordinates. Include groups when useful and edges for visible connectors only. For Venn diagrams or overlapping-circle concept models, represent every visible circle as a node with shape circle, x/y at its center, and radius as a normalized fraction of the image's shorter side (0.04..0.42); use translucent circle fills so overlaps remain visible. Represent labels that are not inside a node with shape text at their own positions. Plain overlap is not an arrow: do not invent edges. For a statistical chart, use an empty nodes array and provide chart_data with chart_type bar or line, visible categories and at least one series; every series must contain a name and values aligned to categories. Include all visible labels, numeric values, units, axes, legends and headings. Put uncertain or unreadable details in notes; do not invent relationships or values. Root keys are type,title,summary,groups,nodes,edges,reading_order,chart_data,notes. For non-chart diagrams chart_data must be null. For charts categories and series must both be non-empty. No Markdown, code fences, prose outside the JSON, SVG or Mermaid.",
                 else => return 0,
             };
             break :blk try std.fmt.bufPrint(&buf, "{{\"messages\":[{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"{s}\"}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/png;base64,", .{prompt});
         },
         else => return 0,
     };
-    const diagram_schema = "{\"type\":\"object\",\"anyOf\":[{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"minLength\":1},\"title\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"},\"groups\":{\"type\":\"array\"},\"edges\":{\"type\":\"array\"},\"reading_order\":{\"type\":\"array\"},\"notes\":{\"type\":\"array\"},\"nodes\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"minLength\":1},\"label\":{\"type\":\"string\",\"minLength\":1},\"group_id\":{\"type\":\"string\"},\"x\":{\"type\":\"number\"},\"y\":{\"type\":\"number\"},\"kind\":{\"type\":\"string\"},\"shape\":{\"type\":\"string\"}},\"required\":[\"id\",\"label\",\"x\",\"y\"]}},\"chart_data\":{\"type\":\"null\"}},\"required\":[\"type\",\"title\",\"summary\",\"groups\",\"nodes\",\"edges\",\"reading_order\",\"chart_data\",\"notes\"]},{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"minLength\":1},\"title\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"},\"groups\":{\"type\":\"array\"},\"edges\":{\"type\":\"array\"},\"reading_order\":{\"type\":\"array\"},\"notes\":{\"type\":\"array\"},\"nodes\":{\"type\":\"array\",\"maxItems\":0},\"chart_data\":{\"type\":\"object\",\"properties\":{\"chart_type\":{\"type\":\"string\",\"enum\":[\"bar\",\"line\"]},\"x_axis_label\":{\"type\":\"string\"},\"y_axis_label\":{\"type\":\"string\"},\"categories\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"string\",\"minLength\":1}},\"series\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1},\"values\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"null\"}]}}},\"required\":[\"name\",\"values\"]}}},\"required\":[\"chart_type\",\"categories\",\"series\"]}},\"required\":[\"type\",\"title\",\"summary\",\"groups\",\"nodes\",\"edges\",\"reading_order\",\"chart_data\",\"notes\"]}]}";
+    const diagram_schema = "{\"type\":\"object\",\"anyOf\":[{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"minLength\":1},\"title\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"},\"groups\":{\"type\":\"array\"},\"edges\":{\"type\":\"array\"},\"reading_order\":{\"type\":\"array\"},\"notes\":{\"type\":\"array\"},\"nodes\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"minLength\":1},\"label\":{\"type\":\"string\",\"minLength\":1},\"group_id\":{\"type\":\"string\"},\"x\":{\"type\":\"number\"},\"y\":{\"type\":\"number\"},\"kind\":{\"type\":\"string\"},\"shape\":{\"type\":\"string\"},\"radius\":{\"type\":\"number\",\"minimum\":0.04,\"maximum\":0.42}},\"required\":[\"id\",\"label\",\"x\",\"y\"]}},\"chart_data\":{\"type\":\"null\"}},\"required\":[\"type\",\"title\",\"summary\",\"groups\",\"nodes\",\"edges\",\"reading_order\",\"chart_data\",\"notes\"]},{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"minLength\":1},\"title\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"},\"groups\":{\"type\":\"array\"},\"edges\":{\"type\":\"array\"},\"reading_order\":{\"type\":\"array\"},\"notes\":{\"type\":\"array\"},\"nodes\":{\"type\":\"array\",\"maxItems\":0},\"chart_data\":{\"type\":\"object\",\"properties\":{\"chart_type\":{\"type\":\"string\",\"enum\":[\"bar\",\"line\"]},\"x_axis_label\":{\"type\":\"string\"},\"y_axis_label\":{\"type\":\"string\"},\"categories\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"string\",\"minLength\":1}},\"series\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1},\"values\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"null\"}]}}},\"required\":[\"name\",\"values\"]}}},\"required\":[\"chart_type\",\"categories\",\"series\"]}},\"required\":[\"type\",\"title\",\"summary\",\"groups\",\"nodes\",\"edges\",\"reading_order\",\"chart_data\",\"notes\"]}]}";
     const suffix: text = switch (engine) {
         4 => "\"}",
         5 => close,
@@ -423,6 +423,22 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
         }
     }
 
+    // Draw Venn/circle geometry before connectors and text so every overlap
+    // remains visible and labels are not obscured by later circles.
+    const circle_palette = [_][]const u8{ "#3b82f6", "#0f9d80", "#d97706", "#8b5cf6" };
+    for (nodes, 0..) |node, index| {
+        const shape = diagram_string(diagram_field(node, "shape"), "");
+        if (!std.ascii.eqlIgnoreCase(shape, "circle") and
+            !std.ascii.eqlIgnoreCase(shape, "venn_circle")) continue;
+        const point = diagram_point(node, index, nodes.len);
+        const normalized_radius = diagram_number(diagram_field(node, "radius")) orelse 0.20;
+        const radius = @as(i32, @intFromFloat(@round(@max(0.04, @min(0.42, normalized_radius)) * 620.0)));
+        const color = circle_palette[index % circle_palette.len];
+        try diagram_append(&out, allocator,
+            "<circle cx=\"{d}\" cy=\"{d}\" r=\"{d}\" fill=\"{s}\" fill-opacity=\"0.20\" stroke=\"{s}\" stroke-width=\"2.5\"/>",
+            .{ point.x, point.y, radius, color, color });
+    }
+
     if (diagram_field(root, "edges")) |raw_edges| {
         if (raw_edges == .array) {
             for (raw_edges.array.items) |edge| {
@@ -472,7 +488,11 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
         const label = diagram_string(diagram_field(node, "label"), diagram_string(diagram_field(node, "id"), "Node"));
         const kind = diagram_string(diagram_field(node, "kind"), "process");
         const shape = diagram_string(diagram_field(node, "shape"), kind);
-        if (std.ascii.eqlIgnoreCase(shape, "decision") or std.ascii.eqlIgnoreCase(shape, "diamond")) {
+        if (std.ascii.eqlIgnoreCase(shape, "circle") or std.ascii.eqlIgnoreCase(shape, "venn_circle") or
+            std.ascii.eqlIgnoreCase(shape, "text") or std.ascii.eqlIgnoreCase(shape, "annotation")) {
+            // Circle geometry was drawn in a separate pass; text annotations
+            // intentionally have no surrounding box.
+        } else if (std.ascii.eqlIgnoreCase(shape, "decision") or std.ascii.eqlIgnoreCase(shape, "diamond")) {
             try diagram_append(&out, allocator,
                 "<polygon points=\"{d},{d} {d},{d} {d},{d} {d},{d}\" fill=\"#fff7ed\" stroke=\"#c66a22\" stroke-width=\"2\"/>",
                 .{ point.x, point.y - 42, point.x + 102, point.y, point.x, point.y + 42, point.x - 102, point.y });
@@ -534,6 +554,29 @@ test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke-dasharray") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "System boundary") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<ellipse") != null);
+}
+
+test "three-circle concept diagrams preserve overlapping translucent circles" {
+    const source =
+        "{\"title\":\"The Three Circles Model\",\"groups\":[],\"nodes\":[" ++
+        "{\"id\":\"circle_a\",\"label\":\"Purpose\",\"shape\":\"circle\",\"x\":0.36,\"y\":0.5,\"radius\":0.20}," ++
+        "{\"id\":\"circle_b\",\"label\":\"People\",\"shape\":\"circle\",\"x\":0.50,\"y\":0.5,\"radius\":0.20}," ++
+        "{\"id\":\"circle_c\",\"label\":\"Process\",\"shape\":\"venn_circle\",\"x\":0.64,\"y\":0.5,\"radius\":0.20}]," ++
+        "\"edges\":[],\"chart_data\":null}";
+    var out: [32768]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.startsWith(u8, out[0..len], "<svg"));
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"487\" cy=\"442\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"640\" cy=\"442\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"792\" cy=\"442\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "fill-opacity=\"0.20\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Purpose") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "People") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Process") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#3b82f6\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#0f9d80\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#d97706\"") != null);
 }
 
 test "diagram chart data reconstructs a bar chart as SVG" {
