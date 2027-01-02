@@ -385,7 +385,7 @@ fn hierarchy_add(
     nodes: *std.ArrayList(HierarchyNode),
     rows: *[12]usize,
 ) !void {
-    if (nodes.items.len >= 160 or depth >= rows.len) return;
+    if (nodes.items.len >= 160 or depth >= 12) return;
     const row = rows[depth];
     rows[depth] += 1;
     const index = nodes.items.len;
@@ -507,7 +507,10 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
                 var chart_out: std.ArrayList(u8) = .empty;
                 defer chart_out.deinit(allocator);
                 try chart_out.appendSlice(allocator,
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"800\" viewBox=\"0 0 1280 800\"><rect width=\"1280\" height=\"800\" fill=\"#ffffff\"/>");
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"800\" viewBox=\"0 0 1280 800\"><rect width=\"1280\" height=\"800\" fill=\"#ffffff\"/>" ++
+                    "<text x=\"640\" y=\"54\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"25\" font-weight=\"600\" fill=\"#172033\">");
+                try diagram_escape(&chart_out, allocator, diagram_string(diagram_field(root, "title"), "Chart"));
+                try chart_out.appendSlice(allocator, "</text>");
                 if (!try render_diagram_chart(&chart_out, allocator, chart)) return error.InvalidChartData;
                 try chart_out.appendSlice(allocator, "</svg>");
                 return chart_out.toOwnedSlice(allocator);
