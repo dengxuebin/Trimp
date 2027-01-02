@@ -38,7 +38,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
     const suffix: text = switch (engine) {
         4 => "\"}",
         5 => close,
-        7 => "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096}",
+        7 => "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096,\"response_format\":{\"type\":\"json_object\"}}",
         else => "\"}}]}",
     };
     const n = prefix.len + encoder.calcSize(png.len);
@@ -628,7 +628,7 @@ test "Diagram VL request fits current HTTP metadata headroom without a nested sc
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
     try std.testing.expect(len > image_base64_size + 512);
     try std.testing.expect(len <= image_base64_size + 8192);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\"}") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Return exactly one JSON object matching the required structure") != null);
 }
 
@@ -636,7 +636,7 @@ test "Diagram Understanding requests JSON and keeps strict local structure valid
     var out: [16384]u8 = undefined;
     const png = "Test";
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\"}") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "at least one node for every meaningful visible component") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "categories and series must both be non-empty") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "overlapping-circle concept models") != null);
