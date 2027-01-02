@@ -693,10 +693,10 @@ pub export fn snip_ocr_diagram_svg(src: [*]const u8, size: usize, out: [*]u8, ca
 
 test "nested semantic JSON is reconstructed as a hierarchical diagram" {
     const source =
-        "{\\"The Three Circles Model\\":{" ++
-        "\\"Tightening\\":{" ++
-        "\\"Circle of Suffering\\":{" ++
-        "\\"Muscle\\":\\"tension\\"}}}}";
+        "{\"The Three Circles Model\":{" ++
+        "\"Tightening\":{" ++
+        "\"Circle of Suffering\":{" ++
+        "\"Muscle\":\"tension\"}}}}";
     var out: [32768]u8 = undefined;
     const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
     try std.testing.expect(len > 0);
