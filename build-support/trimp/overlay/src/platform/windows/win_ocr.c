@@ -17,6 +17,7 @@ typedef struct win_ocr_job {
     bool vl_attempted;
     uint8_t requested_engine, requested_task, vl_stage, vl_transport_step;
     DWORD vl_http_status, vl_winhttp_error, vl_response_bytes;
+    bool vl_error_saved;
     snip_ocr_options_t options;
     char *text;
     size_t length;
@@ -203,7 +204,135 @@ static bool diagram_like_boxes(const offline_lines_t *lines, int width, int heig
 
 /* Add a stable format marker and normalize PaddleOCR-VL's HTML-like table
  * cell stream before the result reaches the native editor or clipboard. */
+static void normalize_diagram_json_response(win_ocr_job_t *job) {
+    if (!job || !job->text || !job->length) return;
+    const char *source = job->text;
+    size_t source_len = job->length;
+    static const char json_marker[] = "@@TRIMP_DIAGRAM_JSON@@";
+    const char *tag = strstr(source, json_marker);
+    if (tag) {
+        source_len -= (size_t)(tag + sizeof(json_marker) - 1 - source);
+        source = tag + sizeof(json_marker) - 1;
+    }
+
+    const size_t svg_capacity = 2u << 20;
+    char *svg = malloc(svg_capacity);
+    if (!svg) return;
+    const char *json = NULL;
+    size_t json_len = 0, svg_len = 0;
+
+    /* Accept a raw JSON object, a fenced JSON block, or a response with
+     * explanatory text around it. Balance both object/array delimiters while
+     * respecting quoted strings and escapes, then validate by rendering. */
+    for (size_t i = 0; i < source_len && !svg_len; ++i) {
+        if (source[i] != '{') continue;
+        size_t objects = 0, arrays = 0, end = i;
+        bool quoted = false, escaped = false, complete = false;
+        for (size_t j = i; j < source_len; ++j) {
+            const char ch = source[j];
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (ch == '\\') escaped = true;
+                else if (ch == '"') quoted = false;
+                continue;
+            }
+            if (ch == '"') quoted = true;
+            else if (ch == '{') ++objects;
+            else if (ch == '}') {
+                if (!objects) break;
+                --objects;
+            } else if (ch == '[') ++arrays;
+            else if (ch == ']') {
+                if (!arrays) break;
+                --arrays;
+            }
+            if (!objects && !arrays) {
+                end = j + 1;
+                complete = true;
+                break;
+            }
+        }
+        if (!complete || end <= i || end - i > (1u << 20)) continue;
+        size_t candidate_svg = snip_ocr_diagram_svg(source + i, end - i, svg, svg_capacity);
+        if (candidate_svg) {
+            json = source + i;
+            json_len = end - i;
+            svg_len = candidate_svg;
+        }
+    }
+
+    if (!json || !json_len || !svg_len) {
+        free(svg);
+        return;
+    }
+
+    static const char prefix[] =
+        "@@TRIMP_DIAGRAM_MD@@\n"
+        "Diagram structure recognized. Choose SVG to export the reconstructed visual.\n"
+        "@@TRIMP_DIAGRAM_JSON@@\n";
+    static const char svg_tag[] = "\n@@TRIMP_DIAGRAM_SVG@@\n";
+    if (sizeof(prefix) - 1 > SIZE_MAX - json_len - sizeof(svg_tag) - svg_len - 1) {
+        free(svg);
+        return;
+    }
+    size_t total = sizeof(prefix) - 1 + json_len + sizeof(svg_tag) - 1 + svg_len;
+    char *combined = malloc(total + 1);
+    if (!combined) {
+        free(svg);
+        return;
+    }
+    size_t at = 0;
+    memcpy(combined + at, prefix, sizeof(prefix) - 1); at += sizeof(prefix) - 1;
+    memcpy(combined + at, json, json_len); at += json_len;
+    memcpy(combined + at, svg_tag, sizeof(svg_tag) - 1); at += sizeof(svg_tag) - 1;
+    memcpy(combined + at, svg, svg_len); at += svg_len;
+    combined[at] = 0;
+    free(svg);
+    free(job->text);
+    job->text = combined;
+    job->length = at;
+}
+
+static void save_diagram_raw_response(const win_ocr_job_t *job) {
+    if (!job || !job->text || !job->length || job->length > (4u << 20)) return;
+    WCHAR directory[MAX_PATH], path[MAX_PATH];
+    DWORD chars = GetTempPathW(ARRAYSIZE(directory), directory);
+    if (!chars || chars >= ARRAYSIZE(directory)) return;
+    int n = _snwprintf(path, ARRAYSIZE(path) - 1,
+                       L"%sTrimp-Diagram-raw-response.txt", directory);
+    if (n < 0 || (size_t)n >= ARRAYSIZE(path) - 1) return;
+    path[n] = 0;
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(file, job->text, (DWORD)job->length, &written, NULL);
+    CloseHandle(file);
+}
+
+static void reject_unstructured_diagram_response(win_ocr_job_t *job) {
+    static const char message[] =
+        "Diagram Understanding did not return a usable diagram JSON structure. "
+        "The original model response was saved to %TEMP%\\Trimp-Diagram-raw-response.txt.";
+    if (!job) return;
+    save_diagram_raw_response(job);
+    char *replacement = malloc(sizeof(message));
+    if (!replacement) return;
+    memcpy(replacement, message, sizeof(message));
+    free(job->text);
+    job->text = replacement;
+    job->length = sizeof(message) - 1;
+}
+
 static void normalize_vl_output(win_ocr_job_t *job) {
+    if (job->requested_task == 3) {
+        normalize_diagram_json_response(job);
+        /* Diagram responses must never fall through into the generic table
+         * normalizer. Keep failed structured responses out of the table view. */
+        if (!job->text || !strstr(job->text, "@@TRIMP_DIAGRAM_SVG@@"))
+            reject_unstructured_diagram_response(job);
+        return;
+    }
     static const char diagram_md[] = "@@TRIMP_DIAGRAM_MD@@";
     static const char diagram_json[] = "@@TRIMP_DIAGRAM_JSON@@";
     static const char diagram_svg[] = "@@TRIMP_DIAGRAM_SVG@@";
@@ -454,7 +583,7 @@ static HRESULT run_offline(win_ocr_job_t *job) {
 static HANDLE trimp_vl_process;
 
 DWORD win_trimp_vl_port(void) {
-    return 11888;
+    return 11889;
 }
 
 static bool trimp_vl_file(const char *utf8) {
@@ -505,10 +634,21 @@ bool win_trimp_vl_ensure_server(void) {
             !win_wide(snip_core_trimp_ocr_path(1), model, ARRAYSIZE(model)) ||
             !win_wide(snip_core_trimp_ocr_path(2), mmproj, ARRAYSIZE(mmproj))) return false;
 
+        /* Preserve llama-server's own MTMD/decoder diagnostics. The HTTP
+         * response only reports a generic 500; the server log identifies the
+         * failing image-processing or backend stage. */
+        wchar_t temp[MAX_PATH], log_file[MAX_PATH];
+        DWORD temp_len = GetTempPathW(ARRAYSIZE(temp), temp);
+        if (!temp_len || temp_len >= ARRAYSIZE(temp)) return false;
+        int log_len = _snwprintf(log_file, ARRAYSIZE(log_file) - 1,
+                                 L"%sTrimp-PaddleOCR-VL-server.log", temp);
+        if (log_len < 0 || (size_t)log_len >= ARRAYSIZE(log_file) - 1) return false;
+        log_file[log_len] = 0;
+
         wchar_t command[8192];
         int written = _snwprintf(command, ARRAYSIZE(command) - 1,
-            L"\"%s\" --model \"%s\" --mmproj \"%s\" --host 127.0.0.1 --port %u --ctx-size 8192 --n-gpu-layers 99 --temp 0 --jinja --threads 8",
-            server, model, mmproj, win_trimp_vl_port());
+            L"\"%s\" --model \"%s\" --mmproj \"%s\" --host 127.0.0.1 --port %u --ctx-size 8192 --n-gpu-layers 99 --temp 0 --jinja --threads 8 --verbose --log-colors off --log-file \"%s\"",
+            server, model, mmproj, win_trimp_vl_port(), log_file);
         if (written < 0 || (size_t)written >= ARRAYSIZE(command) - 1) return false;
         command[written] = 0;
 
@@ -706,6 +846,9 @@ void win_ocr_complete(win_context_t *win) {
     win->ocr_delivering = true;
     job->callback(ok ? job->text : "", job->length, ok, job->user_data);
     win->ocr_delivering = false;
+    if (job->notify && SUCCEEDED(job->status) && job->requested_task == 3 &&
+        (!job->text || !strstr(job->text, "@@TRIMP_DIAGRAM_SVG@@")))
+        win_ocr_notice(L"Diagram structure unavailable; result is text only", 6000);
     snip_core_command_notices(previous);
     if (job->notify && !ok && (!panel || FAILED(job->status))) {
         if (job->vl_attempted) {
@@ -727,7 +870,10 @@ void win_ocr_complete(win_context_t *win) {
                 else
                     wsprintfW(message, L"VL %s failed", step);
             } else if (job->vl_http_status) {
-                wsprintfW(message, L"VL HTTP %lu", job->vl_http_status);
+                if (job->vl_error_saved)
+                    wsprintfW(message, L"VL HTTP %lu; see %%TEMP%%\\Trimp-PaddleOCR-VL-error.txt", job->vl_http_status);
+                else
+                    wsprintfW(message, L"VL HTTP %lu; error log unavailable", job->vl_http_status);
             } else {
                 const WCHAR *stage = L"unknown";
                 switch (job->vl_stage) {

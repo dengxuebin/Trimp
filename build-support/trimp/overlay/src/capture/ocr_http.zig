@@ -28,7 +28,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
                 0 => "You are Trimp's visual OCR and layout parser. Inspect the entire image, classify its content, and return exactly one output format without code fences. For ordinary text, start with @@TRIMP_TEXT@@ followed by faithful text in natural reading order. For a data table, start with @@TRIMP_TABLE_TSV@@ followed by plain tab-separated rows only: use literal TAB between cells, one row per line, preserve every row and column, do not output <fcel>, <lcel>, <ecel>, <nl> or Markdown pipes, merge split currency symbols with their amounts, retain the table header, and omit a decorative title outside the grid. For a flowchart, concept map, relationship diagram, or non-data visual model, return a readable Markdown summary first, starting with @@TRIMP_DIAGRAM_MD@@; include its title, groups, hierarchy, layout, arrow directions and uncertain relationships. Then output a newline and @@TRIMP_DIAGRAM_JSON@@ followed by one valid JSON object with keys type, title, groups, nodes, edges, reading_order, chart_data, notes. groups contain id,label,kind,parent_id; nodes contain id,label,group_id,x,y; x and y are normalized 0..1 image coordinates; edges contain from,to,label,direction,kind,confidence. Preserve all visible labels, never invent connections, and mark uncertain inferences in notes. For statistical charts, include data series, axes, labels and values in chart_data. Include summary_markdown and mermaid fields in the JSON when meaningful. Return only the selected marker and its corresponding content.",
                 1 => "Table Recognition:",
                 2 => "Formula Recognition:",
-                3 => "Diagram Understanding: Analyze the image as a visual system, not as a page of text. First identify the diagram/chart type and its purpose. Inspect the complete image and preserve every meaningful visible heading, label, symbol, legend, note, data value, group and connector. Infer structure from both geometry and semantics. Do not omit short labels. Distinguish actual connectors from nearby objects; record arrow direction exactly and mark ambiguous links as uncertain instead of guessing. Return a concise Markdown explanation beginning @@TRIMP_DIAGRAM_MD@@, then @@TRIMP_DIAGRAM_JSON@@ and exactly one valid JSON object. Use keys type,title,summary,groups,nodes,edges,reading_order,chart_data,notes. groups is an array of {id,label,kind,parent_id}. For a flowchart, process map, architecture diagram, mind map or network, nodes MUST contain one item for every meaningful component with {id,label,group_id,x,y,kind,shape}; x and y are normalized 0..1 center coordinates measured from the original image. kind can be process,decision,start,end,document,database,input,output,annotation; shape can be rect,round,diamond,ellipse,cylinder,parallelogram. Include edges as {from,to,label,direction,kind,confidence}; direction is forward,backward,both or none. Keep nodes non-empty for diagrams. For statistical charts, set nodes and edges to empty arrays and set chart_data to {chart_type,x_axis_label,y_axis_label,categories,series}; categories is an array of visible x-axis labels, and series is an array of {name,values}, where values is a numeric array aligned to categories. chart_type must be bar or line when identifiable. Include all visible data values; use null only where a value is genuinely unreadable and explain it in notes. Do not invent values or connections. For a chart, chart_data is mandatory. For a non-chart diagram, groups,nodes and edges are mandatory. Return no code fences, SVG, Mermaid-only output or extra text outside these markers.",
+                3 => "Diagram Understanding: You are Trimp's visual diagram and chart parser. Inspect the entire image as a visual system, not merely as text. Return exactly one JSON object matching the required structure. NEVER return an empty object, empty placeholder object, or only braces. For a flowchart, process map, architecture diagram, mind map, relationship diagram or network, provide at least one node for every meaningful visible component; nodes MUST NOT be empty. Each node needs id,label,x,y; x and y are normalized 0..1 center coordinates. Include groups when useful and edges for visible connectors only. For Venn diagrams or overlapping-circle concept models, represent every visible circle as a node with shape circle, x/y at its center, and radius as a normalized fraction of the image's shorter side (0.04..0.42); use translucent circle fills so overlaps remain visible. Represent labels that are not inside a node with shape text at their own positions. Plain overlap is not an arrow: do not invent edges. For a statistical chart, use an empty nodes array and provide chart_data with chart_type bar or line, visible categories and at least one series; every series must contain a name and values aligned to categories. Include all visible labels, numeric values, units, axes, legends and headings. Put uncertain or unreadable details in notes; do not invent relationships or values. Root keys are type,title,summary,groups,nodes,edges,reading_order,chart_data,notes. For non-chart diagrams chart_data must be null. For charts categories and series must both be non-empty. No Markdown, code fences, prose outside the JSON, SVG or Mermaid.",
                 else => return 0,
             };
             break :blk try std.fmt.bufPrint(&buf, "{{\"messages\":[{{\"role\":\"user\",\"content\":[{{\"type\":\"text\",\"text\":\"{s}\"}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/png;base64,", .{prompt});
@@ -38,7 +38,7 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
     const suffix: text = switch (engine) {
         4 => "\"}",
         5 => close,
-        7 => "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096}",
+        7 => if (vl_task == 3) "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096,\"response_format\":{\"type\":\"json_object\"}}" else "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096}",
         else => "\"}}]}",
     };
     const n = prefix.len + encoder.calcSize(png.len);
@@ -357,16 +357,167 @@ fn render_diagram_chart(out: *std.ArrayList(u8), allocator: std.mem.Allocator, c
     return true;
 }
 
+
+const HierarchyNode = struct {
+    label: []const u8,
+    detail: []const u8,
+    parent: ?usize,
+    depth: usize,
+    row: usize,
+};
+
+fn hierarchy_scalar(allocator: std.mem.Allocator, value: std.json.Value) ![]const u8 {
+    return switch (value) {
+        .string => |s| s,
+        .integer => |n| try std.fmt.allocPrint(allocator, "{d}", .{n}),
+        .float => |n| try std.fmt.allocPrint(allocator, "{d}", .{n}),
+        .bool => |b| if (b) "true" else "false",
+        else => "",
+    };
+}
+
+fn hierarchy_add(
+    allocator: std.mem.Allocator,
+    value: std.json.Value,
+    label: []const u8,
+    parent: ?usize,
+    depth: usize,
+    nodes: *std.ArrayList(HierarchyNode),
+    rows: *[12]usize,
+) !void {
+    if (nodes.items.len >= 160 or depth >= 12) return;
+    const row = rows[depth];
+    rows[depth] += 1;
+    const index = nodes.items.len;
+    try nodes.append(allocator, .{
+        .label = label,
+        .detail = try hierarchy_scalar(allocator, value),
+        .parent = parent,
+        .depth = depth,
+        .row = row,
+    });
+
+    switch (value) {
+        .object => |object| {
+            var iterator = object.iterator();
+            while (iterator.next()) |entry| {
+                try hierarchy_add(allocator, entry.value_ptr.*, entry.key_ptr.*, index, depth + 1, nodes, rows);
+            }
+        },
+        .array => |array| {
+            for (array.items, 0..) |item, item_index| {
+                const child_label = try std.fmt.allocPrint(allocator, "Item {d}", .{item_index + 1});
+                try hierarchy_add(allocator, item, child_label, index, depth + 1, nodes, rows);
+            }
+        },
+        else => {},
+    }
+}
+
+fn hierarchy_position(node: HierarchyNode, max_depth: usize, row_count: usize) struct { x: i32, y: i32 } {
+    const depth_count: f64 = @floatFromInt(@max(1, max_depth));
+    const x = if (max_depth == 0) 640 else 112 + @as(i32, @intFromFloat(@as(f64, @floatFromInt(node.depth)) * 1056.0 / depth_count));
+    const row_total: f64 = @floatFromInt(@max(1, row_count));
+    const y = 120 + @as(i32, @intFromFloat((@as(f64, @floatFromInt(node.row)) + 0.5) * 640.0 / row_total));
+    return .{ .x = x, .y = y };
+}
+
+fn render_hierarchical_diagram_svg(allocator: std.mem.Allocator, root: std.json.Value) ![]u8 {
+    const object = switch (root) {
+        .object => |value| value,
+        else => return error.InvalidHierarchy,
+    };
+    var nodes: std.ArrayList(HierarchyNode) = .empty;
+    defer nodes.deinit(allocator);
+    var rows: [12]usize = @splat(0);
+
+    var iterator = object.iterator();
+    while (iterator.next()) |entry| {
+        const key = entry.key_ptr.*;
+        if (std.mem.eql(u8, key, "type") or std.mem.eql(u8, key, "title") or
+            std.mem.eql(u8, key, "summary") or std.mem.eql(u8, key, "groups") or
+            std.mem.eql(u8, key, "nodes") or std.mem.eql(u8, key, "edges") or
+            std.mem.eql(u8, key, "reading_order") or std.mem.eql(u8, key, "chart_data") or
+            std.mem.eql(u8, key, "notes") or std.mem.eql(u8, key, "summary_markdown") or
+            std.mem.eql(u8, key, "mermaid")) continue;
+        try hierarchy_add(allocator, entry.value_ptr.*, key, null, 0, &nodes, &rows);
+    }
+    if (nodes.items.len == 0) return error.InvalidHierarchy;
+
+    var max_depth: usize = 0;
+    for (nodes.items) |node| max_depth = @max(max_depth, node.depth);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"800\" viewBox=\"0 0 1280 800\">" ++
+        "<rect width=\"1280\" height=\"800\" fill=\"#ffffff\"/>" ++
+        "<text x=\"640\" y=\"42\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"21\" font-weight=\"600\" fill=\"#172033\">Hierarchical diagram</text>"
+    );
+
+    // Draw parent-child connectors first, so they remain behind the nodes.
+    for (nodes.items, 0..) |node, index| {
+        const parent_index = node.parent orelse continue;
+        if (parent_index >= nodes.items.len) continue;
+        const parent = hierarchy_position(nodes.items[parent_index], max_depth, rows[nodes.items[parent_index].depth]);
+        const child = hierarchy_position(node, max_depth, rows[node.depth]);
+        const parent_width: i32 = 180;
+        const child_width: i32 = 180;
+        const middle_x = @divTrunc(parent.x + parent_width + child.x - child_width, 2);
+        try diagram_append(&out, allocator,
+            "<path d=\"M {d} {d} H {d} V {d} H {d}\" fill=\"none\" stroke=\"#8a9aab\" stroke-width=\"2\"/>",
+            .{ parent.x + @divTrunc(parent_width, 2), parent.y, middle_x, child.y, child.x - @divTrunc(child_width, 2) });
+        _ = index;
+    }
+
+    for (nodes.items) |node| {
+        const point = hierarchy_position(node, max_depth, rows[node.depth]);
+        try diagram_append(&out, allocator,
+            "<rect x=\"{d}\" y=\"{d}\" width=\"180\" height=\"66\" rx=\"10\" fill=\"#edf4ff\" stroke=\"#416b9a\" stroke-width=\"2\"/>",
+            .{ point.x - 90, point.y - 33 });
+        try diagram_append(&out, allocator,
+            "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"14\" font-weight=\"600\" fill=\"#172033\">",
+            .{ point.x, point.y + (if (node.detail.len == 0) @as(i32, 5) else @as(i32, -3)) });
+        try diagram_escape(&out, allocator, node.label);
+        try out.appendSlice(allocator, "</text>");
+        if (node.detail.len != 0) {
+            try diagram_append(&out, allocator,
+                "<text x=\"{d}\" y=\"{d}\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"12\" fill=\"#52647a\">",
+                .{ point.x, point.y + 19 });
+            try diagram_escape(&out, allocator, node.detail);
+            try out.appendSlice(allocator, "</text>");
+        }
+    }
+    try out.appendSlice(allocator, "<text x=\"1240\" y=\"780\" text-anchor=\"end\" font-family=\"Arial, sans-serif\" font-size=\"11\" fill=\"#8290a2\">Generated by Trimp · verify inferred hierarchy</text></svg>");
+    return out.toOwnedSlice(allocator);
+}
+
 fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
     const root = try std.json.parseFromSliceLeaky(std.json.Value, allocator, source, .{});
-    const raw_nodes = diagram_field(root, "nodes") orelse return error.MissingNodes;
+    const raw_nodes = diagram_field(root, "nodes") orelse
+        return render_hierarchical_diagram_svg(allocator, root);
     const nodes = switch (raw_nodes) {
         .array => |array| array.items,
         else => return error.InvalidNodes,
     };
     if (nodes.len > 300) return error.InvalidNodeCount;
     const chart_data = diagram_field(root, "chart_data");
-    if (nodes.len == 0 and chart_data == null) return error.InvalidNodeCount;
+    if (nodes.len == 0) {
+        if (chart_data) |chart| {
+            if (chart != .null) {
+                var chart_out: std.ArrayList(u8) = .empty;
+                defer chart_out.deinit(allocator);
+                try chart_out.appendSlice(allocator,
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1280\" height=\"800\" viewBox=\"0 0 1280 800\"><rect width=\"1280\" height=\"800\" fill=\"#ffffff\"/>" ++
+                    "<text x=\"640\" y=\"54\" text-anchor=\"middle\" font-family=\"Arial, sans-serif\" font-size=\"25\" font-weight=\"600\" fill=\"#172033\">");
+                try diagram_escape(&chart_out, allocator, diagram_string(diagram_field(root, "title"), "Chart"));
+                try chart_out.appendSlice(allocator, "</text>");
+                if (!try render_diagram_chart(&chart_out, allocator, chart)) return error.InvalidChartData;
+                try chart_out.appendSlice(allocator, "</svg>");
+                return chart_out.toOwnedSlice(allocator);
+            }
+        }
+        return render_hierarchical_diagram_svg(allocator, root);
+    }
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -422,6 +573,26 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
         }
     }
 
+    // Draw Venn/circle geometry before connectors and text so every overlap
+    // remains visible and labels are not obscured by later circles.
+    const circle_palette = [_][]const u8{ "#3b82f6", "#0f9d80", "#d97706", "#8b5cf6" };
+    for (nodes, 0..) |node, index| {
+        // The model may encode visual type as "kind" rather than "shape".
+        // Keep both fields equivalent so circle nodes are not skipped by the
+        // later label pass without having been drawn here.
+        const shape = diagram_string(diagram_field(node, "shape"),
+            diagram_string(diagram_field(node, "kind"), ""));
+        if (!std.ascii.eqlIgnoreCase(shape, "circle") and
+            !std.ascii.eqlIgnoreCase(shape, "venn_circle")) continue;
+        const point = diagram_point(node, index, nodes.len);
+        const normalized_radius = diagram_number(diagram_field(node, "radius")) orelse 0.20;
+        const radius = @as(i32, @intFromFloat(@round(@max(0.04, @min(0.42, normalized_radius)) * 620.0)));
+        const color = circle_palette[index % circle_palette.len];
+        try diagram_append(&out, allocator,
+            "<circle cx=\"{d}\" cy=\"{d}\" r=\"{d}\" fill=\"{s}\" fill-opacity=\"0.20\" stroke=\"{s}\" stroke-width=\"2.5\"/>",
+            .{ point.x, point.y, radius, color, color });
+    }
+
     if (diagram_field(root, "edges")) |raw_edges| {
         if (raw_edges == .array) {
             for (raw_edges.array.items) |edge| {
@@ -471,7 +642,11 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
         const label = diagram_string(diagram_field(node, "label"), diagram_string(diagram_field(node, "id"), "Node"));
         const kind = diagram_string(diagram_field(node, "kind"), "process");
         const shape = diagram_string(diagram_field(node, "shape"), kind);
-        if (std.ascii.eqlIgnoreCase(shape, "decision") or std.ascii.eqlIgnoreCase(shape, "diamond")) {
+        if (std.ascii.eqlIgnoreCase(shape, "circle") or std.ascii.eqlIgnoreCase(shape, "venn_circle") or
+            std.ascii.eqlIgnoreCase(shape, "text") or std.ascii.eqlIgnoreCase(shape, "annotation")) {
+            // Circle geometry was drawn in a separate pass; text annotations
+            // intentionally have no surrounding box.
+        } else if (std.ascii.eqlIgnoreCase(shape, "decision") or std.ascii.eqlIgnoreCase(shape, "diamond")) {
             try diagram_append(&out, allocator,
                 "<polygon points=\"{d},{d} {d},{d} {d},{d} {d},{d}\" fill=\"#fff7ed\" stroke=\"#c66a22\" stroke-width=\"2\"/>",
                 .{ point.x, point.y - 42, point.x + 102, point.y, point.x, point.y + 42, point.x - 102, point.y });
@@ -516,6 +691,25 @@ pub export fn snip_ocr_diagram_svg(src: [*]const u8, size: usize, out: [*]u8, ca
     return svg.len;
 }
 
+test "nested semantic JSON is reconstructed as a hierarchical diagram" {
+    const source =
+        "{\"The Three Circles Model\":{" ++
+        "\"Tightening\":{" ++
+        "\"Circle of Suffering\":{" ++
+        "\"Muscle\":\"tension\"}}}}";
+    var out: [32768]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.startsWith(u8, out[0..len], "<svg"));
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "The Three Circles Model") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Tightening") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Circle of Suffering") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Muscle") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "tension") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<path") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<rect") != null);
+}
+
 test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
     const source =
         "{\"title\":\"Flow & safety\",\"groups\":[{\"id\":\"g\",\"label\":\"System boundary\"}],\"nodes\":[" ++
@@ -533,6 +727,47 @@ test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke-dasharray") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "System boundary") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<ellipse") != null);
+}
+
+test "three-circle concept diagrams preserve overlapping translucent circles" {
+    const source =
+        "{\"title\":\"The Three Circles Model\",\"groups\":[],\"nodes\":[" ++
+        "{\"id\":\"circle_a\",\"label\":\"Purpose\",\"shape\":\"circle\",\"x\":0.42,\"y\":0.40,\"radius\":0.20}," ++
+        "{\"id\":\"circle_b\",\"label\":\"People\",\"shape\":\"circle\",\"x\":0.58,\"y\":0.40,\"radius\":0.20}," ++
+        "{\"id\":\"circle_c\",\"label\":\"Process\",\"shape\":\"venn_circle\",\"x\":0.50,\"y\":0.62,\"radius\":0.20}]," ++
+        "\"edges\":[],\"chart_data\":null}";
+    var out: [32768]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.startsWith(u8, out[0..len], "<svg"));
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"552\" cy=\"380\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"727\" cy=\"380\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"640\" cy=\"516\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "fill-opacity=\"0.20\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Purpose") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "People") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Process") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#3b82f6\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#0f9d80\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#d97706\"") != null);
+}
+
+test "circle kind without shape still renders circle geometry" {
+    const source =
+        "{\"title\":\"Circle from kind\",\"groups\":[],\"nodes\":[" ++
+        "{\"id\":\"a\",\"label\":\"Circle A\",\"kind\":\"circle\",\"x\":0.5,\"y\":0.5,\"radius\":0.18}]," ++
+        "\"edges\":[],\"chart_data\":null}";
+    var out: [16384]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"640\" cy=\"442\" r=\"112\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Circle A") != null);
+}
+
+test "diagram SVG rejects an empty diagram structure" {
+    const source = "{\"title\":\"Empty\",\"nodes\":[],\"edges\":[],\"chart_data\":null}";
+    var out: [16384]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len));
 }
 
 test "diagram chart data reconstructs a bar chart as SVG" {
@@ -556,13 +791,27 @@ pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*
     return reply(engine, json[0..size], out[0..capacity], arena.allocator()) catch 0;
 }
 
-test "Diagram VL request exceeds old 2048-byte HTTP metadata headroom" {
+test "Diagram VL request fits current HTTP metadata headroom without a nested schema" {
     var out: [8192]u8 = undefined;
     const png = "Test";
     const image_base64_size = encoder.calcSize(png.len);
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
-    try std.testing.expect(len > image_base64_size + 2048);
+    try std.testing.expect(len > image_base64_size + 512);
     try std.testing.expect(len <= image_base64_size + 8192);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\"}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Return exactly one JSON object matching the required structure") != null);
+}
+
+test "Diagram Understanding requests JSON and keeps strict local structure validation" {
+    var out: [16384]u8 = undefined;
+    const png = "Test";
+    const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\"}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "at least one node for every meaningful visible component") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "categories and series must both be non-empty") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "overlapping-circle concept models") != null);
+    const auto_len = try payload_with_vl_task(7, 0, false, 0, png, &out);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..auto_len], "\"response_format\"") == null);
 }
 
 test "PaddleOCR-VL encodes text, table, formula and diagram tasks separately" {

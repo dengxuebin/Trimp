@@ -1355,7 +1355,7 @@ const update_exports = struct {
 const ocr_exports = struct {
     pub export fn snip_core_ocr_options() callconv(.c) extern struct { engine: u8, language: u8, accurate: bool, reserved: u8 = 0, umi_ocr_address: config.UmiAddress = .{} } {
         const state = &(core_state orelse return .{ .engine = 0, .language = 0, .accurate = true });
-        return .{ .engine = state.cfg.ocr_engine, .language = state.cfg.ocr_language, .accurate = state.cfg.ocr_accurate, .reserved = state.cfg.trimp_vl_task, .umi_ocr_address = state.cfg.umi_ocr_address };
+        return .{ .engine = state.cfg.ocr_engine, .language = state.cfg.ocr_language, .accurate = state.cfg.ocr_accurate, .reserved = state.session.ocr_task(), .umi_ocr_address = state.cfg.umi_ocr_address };
     }
 
     // Format OCR bounding-box lines into column-preserving tab-separated text.
