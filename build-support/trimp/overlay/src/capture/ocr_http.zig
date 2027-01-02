@@ -618,6 +618,8 @@ test "Diagram Understanding enforces a non-empty diagram or chart schema" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"nodes\":{\"type\":\"array\",\"minItems\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"categories\":{\"type\":\"array\",\"minItems\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"series\":{\"type\":\"array\",\"minItems\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"radius\":{\"type\":\"number\",\"minimum\":0.04,\"maximum\":0.42}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "overlapping-circle concept models") != null);
     const auto_len = try payload_with_vl_task(7, 0, false, 0, png, &out);
     try std.testing.expect(std.mem.indexOf(u8, out[0..auto_len], "\"response_format\"") == null);
 }
