@@ -35,11 +35,10 @@ fn payload_with_vl_task(engine: u8, lang: u8, accurate: bool, vl_task: u8, png: 
         },
         else => return 0,
     };
-    const diagram_schema = "{\"type\":\"object\",\"anyOf\":[{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"minLength\":1},\"title\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"},\"groups\":{\"type\":\"array\"},\"edges\":{\"type\":\"array\"},\"reading_order\":{\"type\":\"array\"},\"notes\":{\"type\":\"array\"},\"nodes\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"minLength\":1},\"label\":{\"type\":\"string\",\"minLength\":1},\"group_id\":{\"type\":\"string\"},\"x\":{\"type\":\"number\"},\"y\":{\"type\":\"number\"},\"kind\":{\"type\":\"string\"},\"shape\":{\"type\":\"string\"},\"radius\":{\"type\":\"number\",\"minimum\":0.04,\"maximum\":0.42}},\"required\":[\"id\",\"label\",\"x\",\"y\"]}},\"chart_data\":{\"type\":\"null\"}},\"required\":[\"type\",\"title\",\"summary\",\"groups\",\"nodes\",\"edges\",\"reading_order\",\"chart_data\",\"notes\"]},{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\",\"minLength\":1},\"title\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"},\"groups\":{\"type\":\"array\"},\"edges\":{\"type\":\"array\"},\"reading_order\":{\"type\":\"array\"},\"notes\":{\"type\":\"array\"},\"nodes\":{\"type\":\"array\",\"maxItems\":0},\"chart_data\":{\"type\":\"object\",\"properties\":{\"chart_type\":{\"type\":\"string\",\"enum\":[\"bar\",\"line\"]},\"x_axis_label\":{\"type\":\"string\"},\"y_axis_label\":{\"type\":\"string\"},\"categories\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"string\",\"minLength\":1}},\"series\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1},\"values\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"null\"}]}}},\"required\":[\"name\",\"values\"]}}},\"required\":[\"chart_type\",\"categories\",\"series\"]}},\"required\":[\"type\",\"title\",\"summary\",\"groups\",\"nodes\",\"edges\",\"reading_order\",\"chart_data\",\"notes\"]}]}";
     const suffix: text = switch (engine) {
         4 => "\"}",
         5 => close,
-        7 => if (vl_task == 3) "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096,\"response_format\":{\"type\":\"json_object\",\"schema\":" ++ diagram_schema ++ "}}" else "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096}",
+        7 => "\"}}]}],\"temperature\":0.0,\"max_tokens\":4096}",
         else => "\"}}]}",
     };
     const n = prefix.len + encoder.calcSize(png.len);
@@ -595,6 +594,12 @@ test "circle kind without shape still renders circle geometry" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Circle A") != null);
 }
 
+test "diagram SVG rejects an empty diagram structure" {
+    const source = "{\"title\":\"Empty\",\"nodes\":[],\"edges\":[],\"chart_data\":null}";
+    var out: [16384]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len));
+}
+
 test "diagram chart data reconstructs a bar chart as SVG" {
     const source =
         "{\"title\":\"Quarterly sales\",\"nodes\":[],\"edges\":[],\"chart_data\":{" ++
@@ -616,25 +621,24 @@ pub export fn snip_ocr_reply(engine: u8, json: [*]const u8, size: usize, out: [*
     return reply(engine, json[0..size], out[0..capacity], arena.allocator()) catch 0;
 }
 
-test "Diagram VL JSON request fits current HTTP metadata headroom" {
+test "Diagram VL request fits current HTTP metadata headroom without a nested schema" {
     var out: [8192]u8 = undefined;
     const png = "Test";
     const image_base64_size = encoder.calcSize(png.len);
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
     try std.testing.expect(len > image_base64_size + 512);
     try std.testing.expect(len <= image_base64_size + 8192);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\",\"schema\":") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Return exactly one JSON object matching the required structure") != null);
 }
 
-test "Diagram Understanding enforces a non-empty diagram or chart schema" {
+test "Diagram Understanding requests JSON and keeps strict local structure validation" {
     var out: [16384]u8 = undefined;
     const png = "Test";
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\",\"schema\":") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"nodes\":{\"type\":\"array\",\"minItems\":1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"categories\":{\"type\":\"array\",\"minItems\":1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"series\":{\"type\":\"array\",\"minItems\":1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"radius\":{\"type\":\"number\",\"minimum\":0.04,\"maximum\":0.42}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "at least one node for every meaningful visible component") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "categories and series must both be non-empty") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "overlapping-circle concept models") != null);
     const auto_len = try payload_with_vl_task(7, 0, false, 0, png, &out);
     try std.testing.expect(std.mem.indexOf(u8, out[0..auto_len], "\"response_format\"") == null);
