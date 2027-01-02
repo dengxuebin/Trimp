@@ -1,4 +1,4 @@
-name: Build Trimp 0.3.15 portable_standard with Diagram Understanding and SVG export
+name: Build Trimp 0.3.16 portable_standard with Diagram Understanding and SVG export
 
 on:
   push:
@@ -11,8 +11,8 @@ on:
       - fix/diagram-vl-http-body-0.3.8
       - fix/diagram-vl-server-log-0.3.9
       - fix/diagram-vl-verbose-logging-0.3.10
-      - fix/diagram-structured-output-0.3.15
-      - fix/diagram-structured-output-0.3.15
+      - fix/diagram-structured-output-0.3.16
+      - fix/diagram-structured-output-0.3.16
       - fix/recognizing-label-0.3.1
   pull_request:
     branches:
@@ -59,15 +59,15 @@ jobs:
       - name: Audit Small-first automatic routing sources
         shell: pwsh
         run: |
-          python -c "from pathlib import Path; root=Path('build-support/trimp/overlay'); checks={'src/platform/windows/win_ocr.c':['table_like_boxes','diagram_like_boxes','normalize_vl_output','normalize_diagram_json_response','Diagram responses must never fall through','Trimp-Diagram-raw-response.txt','snip_ocr_normalize_table','snip_ocr_diagram_svg','@@TRIMP_DIAGRAM_SVG@@','SNIP_OCR_TRIMP_VL','small_text','WL_RECOGNIZING'],'src/capture/ocr_http.zig':['@@TRIMP_TABLE_TSV@@','@@TRIMP_DIAGRAM_MD@@','@@TRIMP_DIAGRAM_JSON@@'],'src/core/config.zig':['ocr_engine: u8 = 1','trimp_vl_task: u8 = 0'],'src/core/labels.tsv':['Recognizing'],'src/main.zig':['.reserved = state.session.ocr_task()'],'src/ui/views/preferences.zig':['automatic Small-first recognition']}; missing=[f'{p}: {token}' for p,tokens in checks.items() for token in tokens if token not in (root/p).read_text(encoding='utf-8')]; print('Checked automatic OCR fallback sources'); assert not missing, 'Missing auto OCR features: '+repr(missing)"
+          python -c "from pathlib import Path; root=Path('build-support/trimp/overlay'); checks={'src/platform/windows/win_ocr.c':['table_like_boxes','diagram_like_boxes','normalize_vl_output','normalize_diagram_json_response','Diagram responses must never fall through','Trimp-Diagram-raw-response.txt','nested semantic JSON is reconstructed as a hierarchical diagram','snip_ocr_normalize_table','snip_ocr_diagram_svg','@@TRIMP_DIAGRAM_SVG@@','SNIP_OCR_TRIMP_VL','small_text','WL_RECOGNIZING'],'src/capture/ocr_http.zig':['@@TRIMP_TABLE_TSV@@','@@TRIMP_DIAGRAM_MD@@','@@TRIMP_DIAGRAM_JSON@@'],'src/core/config.zig':['ocr_engine: u8 = 1','trimp_vl_task: u8 = 0'],'src/core/labels.tsv':['Recognizing'],'src/main.zig':['.reserved = state.session.ocr_task()'],'src/ui/views/preferences.zig':['automatic Small-first recognition']}; missing=[f'{p}: {token}' for p,tokens in checks.items() for token in tokens if token not in (root/p).read_text(encoding='utf-8')]; print('Checked automatic OCR fallback sources'); assert not missing, 'Missing auto OCR features: '+repr(missing)"
           if ($LASTEXITCODE -ne 0) { throw "Trimp automatic OCR source audit failed" }
 
-      - name: Apply Trimp 0.3.15 portable_standard patch
+      - name: Apply Trimp 0.3.16 portable_standard patch
         shell: pwsh
         run: |
           python build-support/trimp/apply_trimp_patch.py sniplite-src
           if ($LASTEXITCODE -ne 0) { throw "Trimp patch failed" }
-          python -c "from pathlib import Path; root=Path('sniplite-src'); assert 'SNIP_OCR_TRIMP_VL' in (root/'include/snip_core.h').read_text(encoding='utf-8'); assert 'win_trimp_vl_ensure_server' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'vl_transport_step' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'vl_error_saved' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'Trimp-PaddleOCR-VL-server.log' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '--log-file' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '--verbose' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '--log-colors off' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'TRIMP_VL_TRANSPORT_SEND' in (root/'src/platform/windows/ocr/online.h').read_text(encoding='utf-8'); assert 'small_result_needs_vl' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'ocr_engine: u8 = 1' in (root/'src/core/config.zig').read_text(encoding='utf-8'); assert '.ocr_copy => false' in (root/'src/core/action.zig').read_text(encoding='utf-8'); assert '@@TRIMP_TABLE_TSV@@' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'OCR_SAVE' in (root/'src/platform/windows/win_io.c').read_text(encoding='utf-8'); assert 'snip_ocr_normalize_table' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'snip_ocr_diagram_svg' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'Return exactly one JSON object matching the required structure' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'json_object' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'at least one node for every meaningful visible component' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'normalize_diagram_json_response' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '@@TRIMP_DIAGRAM_SVG@@' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'export_svg' in (root/'src/platform/windows/win_io.c').read_text(encoding='utf-8'); assert 'WL_RECOGNIZING' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'job->options.reserved > 0' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'return state.session.ocr_task()' in (root/'src/main.zig').read_text(encoding='utf-8'); assert 'pub fn ocr_task(self: *const OverlaySession)' in (root/'src/capture/session.zig').read_text(encoding='utf-8'); assert 'Trimp-Diagram-raw-response.txt' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert any(line.startswith('Recognizing'+chr(9)+'识别'+chr(9)+'识别'+chr(9)) for line in (root/'src/platform/windows/labels.tsv').read_text(encoding='utf-8').splitlines()); assert any(line.split(chr(9))[:4] == ['recognize_text','Recognizing','识别','识别'] for line in (root/'src/core/labels.tsv').read_text(encoding='utf-8').splitlines()); print('Trimp 0.3.15 Diagram Understanding, SVG export and verbose llama-server diagnostics patch verified')"
+          python -c "from pathlib import Path; root=Path('sniplite-src'); assert 'SNIP_OCR_TRIMP_VL' in (root/'include/snip_core.h').read_text(encoding='utf-8'); assert 'win_trimp_vl_ensure_server' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'vl_transport_step' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'vl_error_saved' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'Trimp-PaddleOCR-VL-server.log' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '--log-file' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '--verbose' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '--log-colors off' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'TRIMP_VL_TRANSPORT_SEND' in (root/'src/platform/windows/ocr/online.h').read_text(encoding='utf-8'); assert 'small_result_needs_vl' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'ocr_engine: u8 = 1' in (root/'src/core/config.zig').read_text(encoding='utf-8'); assert '.ocr_copy => false' in (root/'src/core/action.zig').read_text(encoding='utf-8'); assert '@@TRIMP_TABLE_TSV@@' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'OCR_SAVE' in (root/'src/platform/windows/win_io.c').read_text(encoding='utf-8'); assert 'snip_ocr_normalize_table' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'snip_ocr_diagram_svg' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'Return exactly one JSON object matching the required structure' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'json_object' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'at least one node for every meaningful visible component' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'nested semantic JSON is reconstructed as a hierarchical diagram' in (root/'src/capture/ocr_http.zig').read_text(encoding='utf-8'); assert 'normalize_diagram_json_response' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '@@TRIMP_DIAGRAM_SVG@@' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'export_svg' in (root/'src/platform/windows/win_io.c').read_text(encoding='utf-8'); assert 'WL_RECOGNIZING' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert 'job->options.reserved > 0' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert '.reserved = state.session.ocr_task()' in (root/'src/main.zig').read_text(encoding='utf-8'); assert 'pub fn ocr_task(self: *const OverlaySession)' in (root/'src/capture/session.zig').read_text(encoding='utf-8'); assert 'Trimp-Diagram-raw-response.txt' in (root/'src/platform/windows/win_ocr.c').read_text(encoding='utf-8'); assert any(line.startswith('Recognizing'+chr(9)+'识别'+chr(9)+'识别'+chr(9)) for line in (root/'src/platform/windows/labels.tsv').read_text(encoding='utf-8').splitlines()); assert any(line.split(chr(9))[:4] == ['recognize_text','Recognizing','识别','识别'] for line in (root/'src/core/labels.tsv').read_text(encoding='utf-8').splitlines()); print('Trimp 0.3.16 Diagram Understanding, SVG export and verbose llama-server diagnostics patch verified')"
           if ($LASTEXITCODE -ne 0) { throw "Trimp post-patch audit failed" }
 
       - name: Apply Trimp application icon
@@ -95,7 +95,7 @@ jobs:
       - name: Verify executable and checksum
         shell: pwsh
         run: |
-          $exe = "sniplite-src/zig-out/packages/trimp_0.3.15_portable_standard.exe"
+          $exe = "sniplite-src/zig-out/packages/trimp_0.3.16_portable_standard.exe"
           if (!(Test-Path $exe -PathType Leaf)) { throw "Expected Trimp EXE was not produced: $exe" }
           $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $exe).Path)
           Write-Host "FileDescription: $($info.FileDescription)"
@@ -107,18 +107,18 @@ jobs:
       - name: Upload Trimp portable executable
         uses: actions/upload-artifact@v4
         with:
-          name: trimp-0.3.15-portable-standard-x64-diagram-svg
-          path: sniplite-src/zig-out/packages/trimp_0.3.15_portable_standard.exe
+          name: trimp-0.3.16-portable-standard-x64-diagram-svg
+          path: sniplite-src/zig-out/packages/trimp_0.3.16_portable_standard.exe
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish Trimp 0.3.15 GitHub Release
+      - name: Publish Trimp 0.3.16 GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.3.15
+          tag_name: v0.3.16
           target_commitish: ${{ github.sha }}
-          name: Trimp 0.3.15
+          name: Trimp 0.3.16
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: sniplite-src/zig-out/packages/trimp_0.3.15_portable_standard.exe
+          files: sniplite-src/zig-out/packages/trimp_0.3.16_portable_standard.exe
