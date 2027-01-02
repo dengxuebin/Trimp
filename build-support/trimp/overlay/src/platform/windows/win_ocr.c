@@ -296,7 +296,9 @@ static void normalize_diagram_json_response(win_ocr_job_t *job) {
 static void normalize_vl_output(win_ocr_job_t *job) {
     if (job->requested_task == 3) {
         normalize_diagram_json_response(job);
-        if (job->text && strstr(job->text, "@@TRIMP_DIAGRAM_SVG@@")) return;
+        /* Diagram responses must never fall through into the generic table
+         * normalizer. A failed diagram parse remains a text-only result. */
+        return;
     }
     static const char diagram_md[] = "@@TRIMP_DIAGRAM_MD@@";
     static const char diagram_json[] = "@@TRIMP_DIAGRAM_JSON@@";
