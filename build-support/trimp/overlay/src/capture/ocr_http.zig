@@ -427,7 +427,11 @@ fn render_diagram_svg(allocator: std.mem.Allocator, source: []const u8) ![]u8 {
     // remains visible and labels are not obscured by later circles.
     const circle_palette = [_][]const u8{ "#3b82f6", "#0f9d80", "#d97706", "#8b5cf6" };
     for (nodes, 0..) |node, index| {
-        const shape = diagram_string(diagram_field(node, "shape"), "");
+        // The model may encode visual type as "kind" rather than "shape".
+        // Keep both fields equivalent so circle nodes are not skipped by the
+        // later label pass without having been drawn here.
+        const shape = diagram_string(diagram_field(node, "shape"),
+            diagram_string(diagram_field(node, "kind"), ""));
         if (!std.ascii.eqlIgnoreCase(shape, "circle") and
             !std.ascii.eqlIgnoreCase(shape, "venn_circle")) continue;
         const point = diagram_point(node, index, nodes.len);
@@ -577,6 +581,18 @@ test "three-circle concept diagrams preserve overlapping translucent circles" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#3b82f6\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#0f9d80\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "stroke=\"#d97706\"") != null);
+}
+
+test "circle kind without shape still renders circle geometry" {
+    const source =
+        "{\"title\":\"Circle from kind\",\"groups\":[],\"nodes\":[" ++
+        "{\"id\":\"a\",\"label\":\"Circle A\",\"kind\":\"circle\",\"x\":0.5,\"y\":0.5,\"radius\":0.18}]," ++
+        "\"edges\":[],\"chart_data\":null}";
+    var out: [16384]u8 = undefined;
+    const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
+    try std.testing.expect(len > 0);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"640\" cy=\"442\" r=\"112\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Circle A") != null);
 }
 
 test "diagram chart data reconstructs a bar chart as SVG" {
