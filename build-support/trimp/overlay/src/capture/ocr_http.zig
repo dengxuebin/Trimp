@@ -564,7 +564,7 @@ test "Diagram VL JSON request fits current HTTP metadata headroom" {
     const len = try payload_with_vl_task(7, 0, false, 3, png, &out);
     try std.testing.expect(len > image_base64_size + 512);
     try std.testing.expect(len <= image_base64_size + 8192);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\"}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "\"response_format\":{\"type\":\"json_object\",\"schema\":") != null);
 }
 
 test "Diagram Understanding enforces a non-empty diagram or chart schema" {
