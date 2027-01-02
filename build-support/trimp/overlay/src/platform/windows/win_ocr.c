@@ -293,11 +293,44 @@ static void normalize_diagram_json_response(win_ocr_job_t *job) {
     job->length = at;
 }
 
+static void save_diagram_raw_response(const win_ocr_job_t *job) {
+    if (!job || !job->text || !job->length || job->length > (4u << 20)) return;
+    WCHAR directory[MAX_PATH], path[MAX_PATH];
+    DWORD chars = GetTempPathW(ARRAYSIZE(directory), directory);
+    if (!chars || chars >= ARRAYSIZE(directory)) return;
+    int n = _snwprintf(path, ARRAYSIZE(path) - 1,
+                       L"%sTrimp-Diagram-raw-response.txt", directory);
+    if (n < 0 || (size_t)n >= ARRAYSIZE(path) - 1) return;
+    path[n] = 0;
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(file, job->text, (DWORD)job->length, &written, NULL);
+    CloseHandle(file);
+}
+
+static void reject_unstructured_diagram_response(win_ocr_job_t *job) {
+    static const char message[] =
+        "Diagram Understanding did not return a usable diagram JSON structure. "
+        "The original model response was saved to %TEMP%\\Trimp-Diagram-raw-response.txt.";
+    if (!job) return;
+    save_diagram_raw_response(job);
+    char *replacement = malloc(sizeof(message));
+    if (!replacement) return;
+    memcpy(replacement, message, sizeof(message));
+    free(job->text);
+    job->text = replacement;
+    job->length = sizeof(message) - 1;
+}
+
 static void normalize_vl_output(win_ocr_job_t *job) {
     if (job->requested_task == 3) {
         normalize_diagram_json_response(job);
         /* Diagram responses must never fall through into the generic table
-         * normalizer. A failed diagram parse remains a text-only result. */
+         * normalizer. Keep failed structured responses out of the table view. */
+        if (!job->text || !strstr(job->text, "@@TRIMP_DIAGRAM_SVG@@"))
+            reject_unstructured_diagram_response(job);
         return;
     }
     static const char diagram_md[] = "@@TRIMP_DIAGRAM_MD@@";
