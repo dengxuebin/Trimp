@@ -559,17 +559,17 @@ test "diagram JSON reconstructs an XML-safe SVG with directed connectors" {
 test "three-circle concept diagrams preserve overlapping translucent circles" {
     const source =
         "{\"title\":\"The Three Circles Model\",\"groups\":[],\"nodes\":[" ++
-        "{\"id\":\"circle_a\",\"label\":\"Purpose\",\"shape\":\"circle\",\"x\":0.36,\"y\":0.5,\"radius\":0.20}," ++
-        "{\"id\":\"circle_b\",\"label\":\"People\",\"shape\":\"circle\",\"x\":0.50,\"y\":0.5,\"radius\":0.20}," ++
-        "{\"id\":\"circle_c\",\"label\":\"Process\",\"shape\":\"venn_circle\",\"x\":0.64,\"y\":0.5,\"radius\":0.20}]," ++
+        "{\"id\":\"circle_a\",\"label\":\"Purpose\",\"shape\":\"circle\",\"x\":0.42,\"y\":0.40,\"radius\":0.20}," ++
+        "{\"id\":\"circle_b\",\"label\":\"People\",\"shape\":\"circle\",\"x\":0.58,\"y\":0.40,\"radius\":0.20}," ++
+        "{\"id\":\"circle_c\",\"label\":\"Process\",\"shape\":\"venn_circle\",\"x\":0.50,\"y\":0.62,\"radius\":0.20}]," ++
         "\"edges\":[],\"chart_data\":null}";
     var out: [32768]u8 = undefined;
     const len = snip_ocr_diagram_svg(source.ptr, source.len, &out, out.len);
     try std.testing.expect(len > 0);
     try std.testing.expect(std.mem.startsWith(u8, out[0..len], "<svg"));
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"487\" cy=\"442\" r=\"124\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"640\" cy=\"442\" r=\"124\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"792\" cy=\"442\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"552\" cy=\"380\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"727\" cy=\"380\" r=\"124\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out[0..len], "<circle cx=\"640\" cy=\"516\" r=\"124\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "fill-opacity=\"0.20\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "Purpose") != null);
     try std.testing.expect(std.mem.indexOf(u8, out[0..len], "People") != null);
